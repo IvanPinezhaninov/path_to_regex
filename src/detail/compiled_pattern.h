@@ -31,11 +31,16 @@ class compiled_pattern;
 [[nodiscard]] std::string percent_decode(std::string_view value);
 
 [[nodiscard]] std::shared_ptr<const compiled_pattern> compile_pattern(std::string_view source,
-                                                                      case_sensitivity sensitivity);
+                                                                      matcher_options options);
 
 [[nodiscard]] bool match_pattern(const compiled_pattern& pattern, std::string_view path, matcher::view_result& output);
 
 [[nodiscard]] const std::string& pattern_source(const compiled_pattern& pattern) noexcept;
+
+[[nodiscard]] std::size_t indexable_segment_count(const compiled_pattern& pattern) noexcept;
+
+[[nodiscard]] std::optional<std::string_view> indexable_literal(const compiled_pattern& pattern,
+                                                                std::size_t index) noexcept;
 
 } // namespace path_to_regex::details
 

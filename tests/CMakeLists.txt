@@ -33,6 +33,7 @@ add_executable(path_to_regex_tests)
 set(path_to_regex_test_files
   CMakeLists.txt
   src/main.cpp
+  src/url_route_tests.cpp
 )
 
 target_sources(path_to_regex_tests PRIVATE ${path_to_regex_test_files})

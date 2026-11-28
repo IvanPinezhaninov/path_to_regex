@@ -67,6 +67,53 @@ if (matcher.match("/users/42", result)) {
 The matcher and input path must outlive the parameter views. Use `operator()`
 when an owning map with decoded strings is more convenient.
 
+### URL routing
+
+The default `compatible` syntax preserves the permissive 1.x behavior,
+including relative and Windows paths, percent encoding, and empty values for
+missing optional parameters. HTTP routers should select the stricter
+`url_path` syntax:
+
+```cpp
+path_to_regex::matcher_options options;
+options.syntax = path_to_regex::pattern_syntax::url_path;
+options.mode = path_to_regex::match_mode::prefix;
+options.trailing_slash = path_to_regex::trailing_slash_policy::strict;
+options.constraint_segment_limit = 1024;
+
+auto route = path_to_regex::match("/api/:tenant", options);
+path_to_regex::matcher::view_result params;
+
+route.match("/api/acme/users", params);
+//=> matched: true, params: {{"tenant", "acme"}}
+```
+
+URL patterns and request paths are normalized or validated as follows:
+
+- an empty pattern becomes `/`, and a missing leading slash is added;
+- request paths must start with `/` and cannot contain empty segments;
+- wildcards must be named and appear in the final segment;
+- optional groups and `?` apply only to a complete parameter segment;
+- missing optional parameters are omitted from the result;
+- prefix matches stop at segment boundaries, so `/api` does not match
+  `/apiary`.
+
+Matching is case-sensitive by default, which is the conventional and least
+surprising policy for URL paths. Set `options.sensitivity` to
+`case_sensitivity::case_insensitive` only when the application explicitly
+defines case-insensitive routes. One terminal slash is ignored by default;
+select `trailing_slash_policy::strict` when `/users` and `/users/` are distinct
+routes.
+
+`constraint_segment_limit` bounds input passed to generic RE2 constraints.
+Zero leaves it unlimited. The optimized `\d+` constraint is not subject to
+this limit because it is checked directly without invoking RE2.
+
+Routers can build an index without reparsing patterns. `source()` returns a
+non-owning view of the stored pattern, `indexable_segment_count()` reports the
+leading required segments, and `indexable_literal(index)` returns a literal
+key when that segment is static.
+
 ### Parameters
 Parameters capture arbitrary strings in a path by matching up to the end of a segment or the next token. They are defined by placing a colon before the parameter name (:foo), with names consisting of alphanumeric characters.
 ```cpp

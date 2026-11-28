@@ -82,14 +82,29 @@ bool matcher::match(std::string_view path, view_result& output) const
   return details::match_pattern(*m_pattern, path, output);
 }
 
+std::string_view matcher::source() const noexcept
+{
+  return details::pattern_source(*m_pattern);
+}
+
 std::string matcher::pattern() const
 {
   return details::pattern_source(*m_pattern);
 }
 
-matcher match(std::string_view path, case_sensitivity sensitivity)
+std::size_t matcher::indexable_segment_count() const noexcept
 {
-  return matcher{details::compile_pattern(path, sensitivity)};
+  return details::indexable_segment_count(*m_pattern);
+}
+
+std::optional<std::string_view> matcher::indexable_literal(std::size_t index) const noexcept
+{
+  return details::indexable_literal(*m_pattern, index);
+}
+
+matcher match(std::string_view path, matcher_options options)
+{
+  return matcher{details::compile_pattern(path, options)};
 }
 
 } // namespace path_to_regex

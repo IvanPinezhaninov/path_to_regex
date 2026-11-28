@@ -32,6 +32,31 @@ namespace path_to_regex {
 /** Controls whether ASCII path comparisons are case-sensitive. */
 enum class case_sensitivity { case_sensitive, case_insensitive };
 
+/** Controls whether the pattern must consume the complete path. */
+enum class match_mode { exact, prefix };
+
+/** Controls whether one terminal slash is significant. */
+enum class trailing_slash_policy { strict, ignore };
+
+/** Selects the permissive compatibility grammar or strict URL route grammar. */
+enum class pattern_syntax { compatible, url_path };
+
+/** Options used while compiling and matching a path pattern. */
+struct matcher_options {
+  constexpr matcher_options() noexcept = default;
+  constexpr matcher_options(case_sensitivity value) noexcept
+    : sensitivity{value}
+  {}
+
+  case_sensitivity sensitivity = case_sensitivity::case_sensitive;
+  match_mode mode = match_mode::exact;
+  trailing_slash_policy trailing_slash = trailing_slash_policy::ignore;
+  pattern_syntax syntax = pattern_syntax::compatible;
+
+  /** Maximum input size for a generic RE2 segment constraint; zero means unlimited. */
+  std::size_t constraint_segment_limit = 0;
+};
+
 namespace details {
 class compiled_pattern;
 }
@@ -93,20 +118,29 @@ public:
   /** Matches into a reusable result without allocations for ordinary ASCII paths. */
   bool match(std::string_view path, view_result& output) const;
 
-  /** Returns the original source pattern. */
+  /** Returns the stored source pattern, normalized when URL syntax is selected. */
+  [[nodiscard]] std::string_view source() const noexcept;
+
+  /** Returns an owning copy of source(). */
   [[nodiscard]] std::string pattern() const;
+
+  /** Returns the number of leading required segments usable by a router index. */
+  [[nodiscard]] std::size_t indexable_segment_count() const noexcept;
+
+  /** Returns a literal index key, or no value when the segment is dynamic. */
+  [[nodiscard]] std::optional<std::string_view> indexable_literal(std::size_t index) const noexcept;
 
 private:
   explicit matcher(std::shared_ptr<const details::compiled_pattern> pattern) noexcept;
 
   std::shared_ptr<const details::compiled_pattern> m_pattern;
 
-  friend PATH_TO_REGEX_API matcher match(std::string_view, case_sensitivity);
+  friend PATH_TO_REGEX_API matcher match(std::string_view, matcher_options);
 };
 
 /** Compiles a path pattern into a reusable matcher. */
 [[nodiscard]] PATH_TO_REGEX_API matcher match(std::string_view path,
-                                              case_sensitivity sensitivity = case_sensitivity::case_sensitive);
+                                              matcher_options options = {});
 
 } // namespace path_to_regex
 
