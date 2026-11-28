@@ -513,6 +513,20 @@ struct fast_pattern {
       if (component.type == fast_component::kind::parameter) captures[component.key_index] = {};
   }
 
+  static bool valid_input_segments(std::string_view path)
+  {
+    if (path == "/") return true;
+    std::size_t count = 0;
+    std::string_view remaining = path.substr(1);
+    while (!remaining.empty()) {
+      if (++count > maximum_segments) return false;
+      const auto slash = remaining.find('/');
+      if (slash == 0) return false;
+      remaining = slash == std::string_view::npos ? std::string_view{} : remaining.substr(slash + 1);
+    }
+    return true;
+  }
+
   bool match_from(const std::array<std::string_view, maximum_segments>& input, std::size_t input_size,
                   std::size_t pattern_index, std::size_t input_index,
                   std::array<std::string_view, maximum_parameters>& captures) const
@@ -548,9 +562,10 @@ struct fast_pattern {
     if (has_trailing_slash) path.remove_suffix(1);
     if (literal_only) {
       if (mode == match_mode::exact) return equal_string(path, literal_path, sensitivity);
-      if (literal_path == "/" || equal_string(path, literal_path, sensitivity)) return true;
-      return path.size() > literal_path.size() && path[literal_path.size()] == '/' &&
-             equal_string(path.substr(0, literal_path.size()), literal_path, sensitivity);
+      const bool matched = literal_path == "/" || equal_string(path, literal_path, sensitivity) ||
+                           (path.size() > literal_path.size() && path[literal_path.size()] == '/' &&
+                            equal_string(path.substr(0, literal_path.size()), literal_path, sensitivity));
+      return matched && (!strict_url_path || valid_input_segments(path));
     }
     if (!literal_prefix.empty() && (path.size() < literal_prefix.size() ||
                                     !equal_string(path.substr(0, literal_prefix.size()), literal_prefix, sensitivity)))

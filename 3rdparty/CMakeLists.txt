@@ -27,3 +27,7 @@ if(PATH_TO_REGEX_USE_BUNDLED_RE2 AND NOT TARGET re2::re2)
 endif()
 
 add_subdirectory(re2)
+
+if(PATH_TO_REGEX_BUILD_TESTS)
+  add_subdirectory(gtest)
+endif()

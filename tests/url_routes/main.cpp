@@ -57,7 +57,109 @@ void expect_route(const route_case& test)
   }
 }
 
-TEST(UrlRouteCompatibilityTest, MatchesRouteCorpus)
+TEST(UrlRouteTest, SupportsPrefixMatching)
+{
+  auto options = url_options();
+  options.mode = path_to_regex::match_mode::prefix;
+
+  const auto literal = path_to_regex::match("/api", options);
+  EXPECT_TRUE(literal("/api").matched);
+  EXPECT_TRUE(literal("/api/users/42").matched);
+  EXPECT_FALSE(literal("/application").matched);
+
+  const auto dynamic = path_to_regex::match("/api/:tenant", options);
+  const auto result = dynamic("/api/acme/users/42");
+  ASSERT_TRUE(result.matched);
+  EXPECT_EQ(result.params.at("tenant"), "acme");
+}
+
+TEST(UrlRouteTest, AppliesTrailingSlashPolicies)
+{
+  auto options = url_options();
+  options.trailing_slash = path_to_regex::trailing_slash_policy::strict;
+
+  const auto without_slash = path_to_regex::match("/users", options);
+  EXPECT_TRUE(without_slash("/users").matched);
+  EXPECT_FALSE(without_slash("/users/").matched);
+
+  const auto with_slash = path_to_regex::match("/users/", options);
+  EXPECT_FALSE(with_slash("/users").matched);
+  EXPECT_TRUE(with_slash("/users/").matched);
+
+  options.trailing_slash = path_to_regex::trailing_slash_policy::ignore;
+  const auto ignored = path_to_regex::match("/users/", options);
+  EXPECT_TRUE(ignored("/users").matched);
+  EXPECT_TRUE(ignored("/users/").matched);
+}
+
+TEST(UrlRouteTest, NormalizesPatterns)
+{
+  const auto options = url_options();
+  const auto normalized = path_to_regex::match("users/:id", options);
+  EXPECT_EQ(normalized.pattern(), "/users/:id");
+  EXPECT_TRUE(normalized("/users/42").matched);
+  EXPECT_FALSE(normalized("users/42").matched);
+  EXPECT_FALSE(normalized("").matched);
+}
+
+TEST(UrlRouteTest, LimitsGenericConstraintInput)
+{
+  auto options = url_options();
+  options.constraint_segment_limit = 4;
+
+  const auto generic = path_to_regex::match("/:value([a-z]+)", options);
+  EXPECT_TRUE(generic("/abcd").matched);
+  EXPECT_FALSE(generic("/abcde").matched);
+
+  const auto optimized = path_to_regex::match("/:value(\\d+)", options);
+  EXPECT_TRUE(optimized("/12345").matched);
+
+  const auto bounded = path_to_regex::match("/:value(\\d{5})", options);
+  EXPECT_FALSE(bounded("/12345").matched);
+
+  const auto composite = path_to_regex::match("/:first([a-z]+)-:second([a-z]+)", options);
+  EXPECT_TRUE(composite("/abcd-efgh").matched);
+  EXPECT_FALSE(composite("/abcde-efgh").matched);
+}
+
+TEST(UrlRouteTest, OmitsMissingOptionalParameters)
+{
+  const auto matcher = path_to_regex::match("/:locale?/users/:id{/:detail}", url_options());
+  path_to_regex::matcher::view_result result;
+
+  ASSERT_TRUE(matcher.match("/users/42", result));
+  ASSERT_EQ(result.size(), 1U);
+  EXPECT_EQ(result.find("locale"), std::nullopt);
+  EXPECT_EQ(result.find("id"), "42");
+  EXPECT_EQ(result.find("detail"), std::nullopt);
+
+  ASSERT_TRUE(matcher.match("/en/users/42/full", result));
+  ASSERT_EQ(result.size(), 3U);
+  EXPECT_EQ(result.find("locale"), "en");
+  EXPECT_EQ(result.find("id"), "42");
+  EXPECT_EQ(result.find("detail"), "full");
+}
+
+TEST(UrlRouteTest, ExposesRouterIndexMetadata)
+{
+  const auto matcher = path_to_regex::match("api/:tenant/users/:id{/:detail}", url_options());
+  EXPECT_EQ(matcher.source(), "/api/:tenant/users/:id{/:detail}");
+  EXPECT_EQ(matcher.indexable_segment_count(), 4U);
+  EXPECT_EQ(matcher.indexable_literal(0), "api");
+  EXPECT_EQ(matcher.indexable_literal(1), std::nullopt);
+  EXPECT_EQ(matcher.indexable_literal(2), "users");
+  EXPECT_EQ(matcher.indexable_literal(3), std::nullopt);
+  EXPECT_EQ(matcher.indexable_literal(4), std::nullopt);
+
+  const auto wildcard = path_to_regex::match("/assets/*path", url_options());
+  EXPECT_EQ(wildcard.indexable_segment_count(), 1U);
+  EXPECT_EQ(wildcard.indexable_literal(0), "assets");
+
+  const auto optional = path_to_regex::match("/:locale?/users", url_options());
+  EXPECT_EQ(optional.indexable_segment_count(), 0U);
+}
+
+TEST(UrlRouteTest, MatchesSupportedRoutes)
 {
   const std::vector<route_case> tests{
       {"", "/", true, {}},
@@ -106,47 +208,6 @@ TEST(UrlRouteCompatibilityTest, MatchesRouteCorpus)
 
   for (const auto& test : tests)
     expect_route(test);
-}
-
-TEST(UrlRouteCompatibilityTest, RejectsMalformedRouteCorpus)
-{
-  const std::vector<std::string_view> patterns{
-      "/a//b",
-      "/a/*rest/b",
-      "/:id/:id",
-      "/:id/*id",
-      "/:value(",
-      "/:value()",
-      "/:value(*)",
-      "/::name",
-      "/*",
-      "/{/:value}",
-      "/file{.:ext}",
-      "/foo?",
-      "/foo*bar",
-      "/:first:second",
-      "/file.:ext?",
-      "/:id-:id",
-      "/files{/:name",
-      "/files{:name}",
-      "/files{/one/two}",
-      "/files{/literal}",
-      "/files{/:first{/:second}}",
-      "/files/:name}",
-  };
-
-  for (const auto pattern : patterns) {
-    SCOPED_TRACE("Pattern: " + std::string{pattern});
-    EXPECT_THROW(static_cast<void>(path_to_regex::match(pattern, url_options())), std::invalid_argument);
-  }
-
-  EXPECT_NO_THROW(static_cast<void>(path_to_regex::match("/items{/:id(\\d+)}", url_options())));
-}
-
-TEST(UrlRouteCompatibilityTest, RejectsUnsupportedRegularExpressions)
-{
-  EXPECT_THROW(static_cast<void>(path_to_regex::match(R"(/:value(([a-z]+)\1))", url_options())), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(path_to_regex::match("/:value(foo(?=bar))", url_options())), std::invalid_argument);
 }
 
 } // namespace

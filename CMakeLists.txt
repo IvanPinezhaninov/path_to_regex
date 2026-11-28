@@ -42,6 +42,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 set(PATH_TO_REGEX_BUNDLED_ABSEIL_VERSION 20250814.1)
+set(PATH_TO_REGEX_BUNDLED_GTEST_VERSION 1.15.2)
 set(PATH_TO_REGEX_BUNDLED_RE2_VERSION 2025-11-05)
 
 option(PATH_TO_REGEX_BUILD_EXAMPLE "Build example" OFF)
@@ -68,6 +69,7 @@ set(path_to_regex_private_files
   src/path_to_regex.cpp
   3rdparty/CMakeLists.txt
   3rdparty/abseil/CMakeLists.txt
+  3rdparty/gtest/CMakeLists.txt
   3rdparty/re2/CMakeLists.txt
   cmake/FindRE2.cmake
   CMakeLists.txt
