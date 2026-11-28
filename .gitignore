@@ -31,6 +31,10 @@
 *.out
 *.app
 
+# Build trees
+/build/
+/.build/
+
 # SSL
 *.crt
 *.csr
@@ -38,3 +42,4 @@
 
 # QtCreator
 *.user
+/.qtcreator/

@@ -1,6 +1,6 @@
 #============================================================================
 #
-# Copyright (C) 2025 Ivan Pinezhaninov <ivan.pinezhaninov@gmail.com>
+# Copyright (C) 2026 Ivan Pinezhaninov <ivan.pinezhaninov@gmail.com>
 #
 # This file is part of the Path-to-Regex which can be found at
 # https://github.com/IvanPinezhaninov/path_to_regex/.
@@ -15,28 +15,27 @@
 #
 #============================================================================
 
-cmake_minimum_required(VERSION 3.5)
+add_executable(path_to_regex_example)
 
-project(path_to_regex_example LANGUAGES CXX VERSION 1.0.0)
-
-set(SOURCES
+set(path_to_regex_example_files
+  CMakeLists.txt
   src/main.cpp
 )
 
-add_executable(${PROJECT_NAME}
-  ${SOURCES}
-)
+target_sources(path_to_regex_example PRIVATE ${path_to_regex_example_files})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${path_to_regex_example_files})
 
-set_target_properties(${PROJECT_NAME} PROPERTIES
-  CXX_STANDARD 17
-  CXX_STANDARD_REQUIRED ON
-  CXX_EXTENSIONS OFF
-)
-
-target_link_libraries(${PROJECT_NAME} PRIVATE
-  path_to_regex::path_to_regex
-)
+target_compile_features(path_to_regex_example PRIVATE cxx_std_17)
+target_link_libraries(path_to_regex_example PRIVATE path_to_regex::path_to_regex)
 
 if(WIN32)
-  add_definitions(-D_WIN32_WINNT=0x0A00)
+  target_compile_definitions(path_to_regex_example PRIVATE _WIN32_WINNT=0x0A00)
 endif()
+
+add_custom_target(run_example
+  COMMAND $<TARGET_FILE:path_to_regex_example>
+  DEPENDS path_to_regex_example
+  WORKING_DIRECTORY $<TARGET_FILE_DIR:path_to_regex_example>
+  USES_TERMINAL
+  VERBATIM
+)

@@ -1,6 +1,6 @@
 /******************************************************************************
 **
-** Copyright (C) 2025 Ivan Pinezhaninov <ivan.pinezhaninov@gmail.com>
+** Copyright (C) 2026 Ivan Pinezhaninov <ivan.pinezhaninov@gmail.com>
 **
 ** This file is part of the Path-to-Regex which can be found at
 ** https://github.com/IvanPinezhaninov/path_to_regex/.
@@ -17,7 +17,7 @@
 
 #include <iostream>
 
-#include <path_to_regex.hpp>
+#include <path_to_regex/path_to_regex.h>
 
 int main()
 {

@@ -16,7 +16,7 @@
 ******************************************************************************/
 
 #include <gtest/gtest.h>
-#include <path_to_regex.hpp>
+#include <path_to_regex/path_to_regex.h>
 
 namespace {
 
@@ -250,6 +250,88 @@ INSTANTIATE_TEST_SUITE_P(Tests, Test, ::testing::Values(
   TestCase{"/foo/bar", "/FOO/BAR", true, {}, path_to_regex::case_sensitivity::case_insensitive}
 ));
 // clang-format on
+
+TEST(MatcherTest, KeepsNestedConstraintGroupsOutOfParameterIndexes)
+{
+  const auto matcher = path_to_regex::match("/:kind((foo|bar))-:id");
+
+  const auto [matched, params] = matcher("/bar-7");
+
+  ASSERT_TRUE(matched);
+  EXPECT_EQ(params.at("kind"), "bar");
+  EXPECT_EQ(params.at("id"), "7");
+}
+
+TEST(MatcherTest, SupportsOptionalCompleteSegments)
+{
+  const auto matcher = path_to_regex::match("/users/:id?");
+
+  const auto withoutId = matcher("/users");
+  const auto withId = matcher("/users/7");
+
+  ASSERT_TRUE(withoutId.matched);
+  EXPECT_EQ(withoutId.params.at("id"), "");
+  ASSERT_TRUE(withId.matched);
+  EXPECT_EQ(withId.params.at("id"), "7");
+  EXPECT_FALSE(matcher("/users/7/extra").matched);
+}
+
+TEST(MatcherTest, ParsesQuantifiersInsideOptionalGroups)
+{
+  const auto matcher = path_to_regex::match("/items{/:id([0-9]{2})}");
+
+  EXPECT_TRUE(matcher("/items").matched);
+  EXPECT_TRUE(matcher("/items/42").matched);
+  EXPECT_FALSE(matcher("/items/4").matched);
+}
+
+TEST(MatcherTest, RejectsAmbiguousOrDuplicateParameters)
+{
+  EXPECT_THROW(static_cast<void>(path_to_regex::match("/:id/:id")), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(path_to_regex::match("/:first:second")), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(path_to_regex::match("/:value(")), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(path_to_regex::match("/:value()")), std::invalid_argument);
+}
+
+TEST(MatcherTest, ProvidesReusableNonOwningResults)
+{
+  const auto matcher = path_to_regex::match("/files/:name/*path");
+  path_to_regex::matcher::view_result result;
+
+  ASSERT_TRUE(matcher.match("/files/archive/a%2Fb.txt", result));
+  EXPECT_TRUE(result.matched());
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_EQ(result.find("name"), "archive");
+  EXPECT_EQ(result.find("path"), "a%2Fb.txt");
+
+  EXPECT_FALSE(matcher.match("/other/archive/a.txt", result));
+  EXPECT_FALSE(result.matched());
+  EXPECT_TRUE(result.empty());
+}
+
+TEST(MatcherTest, UsesRe2ForGenericConstraints)
+{
+  const auto matcher = path_to_regex::match("/:value([a-z]+(-[a-z]+)*)");
+
+  EXPECT_TRUE(matcher("/alpha-beta").matched);
+  EXPECT_FALSE(matcher("/alpha-42").matched);
+}
+
+TEST(MatcherTest, RejectsExpressionsUnsupportedByRe2)
+{
+  EXPECT_THROW(static_cast<void>(path_to_regex::match(R"(/:value((a+)\1))")), std::invalid_argument);
+}
+
+TEST(MatcherTest, ReturnsOriginalSourcePattern)
+{
+  EXPECT_EQ(path_to_regex::match("/users/:id").pattern(), "/users/:id");
+}
+
+TEST(MatcherTest, LimitsTheNumberOfParameters)
+{
+  EXPECT_THROW(static_cast<void>(path_to_regex::match("/:a/:b/:c/:d/:e/:f/:g/:h/:i/:j/:k/:l/:m/:n/:o/:p/:q")),
+               std::invalid_argument);
+}
 
 } // namespace
 
