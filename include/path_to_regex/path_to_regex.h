@@ -115,7 +115,10 @@ public:
   /** Matches a path and returns owning, decoded parameters. */
   [[nodiscard]] result operator()(std::string_view path) const;
 
-  /** Matches into a reusable result without allocations for ordinary ASCII paths. */
+  /**
+   * Matches into a reusable result without allocations for common literal and simple parameter paths.
+   * Views are invalidated when output is reused and can also refer to path or this matcher.
+   */
   bool match(std::string_view path, view_result& output) const;
 
   /** Returns the stored source pattern, normalized when URL syntax is selected. */

@@ -94,8 +94,7 @@
       "displayName": "Clang ASAN+UBSAN (Debug)",
       "inherits": "clang-debug",
       "cacheVariables": {
-        "CMAKE_C_FLAGS_DEBUG":   "-fsanitize=address,undefined -fno-omit-frame-pointer -DBOOST_USE_ASAN",
-        "CMAKE_CXX_FLAGS_DEBUG": "-fsanitize=address,undefined -fno-omit-frame-pointer -DBOOST_USE_ASAN",
+        "CMAKE_CXX_FLAGS_DEBUG": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS_DEBUG": "-fsanitize=address,undefined",
         "CMAKE_SHARED_LINKER_FLAGS_DEBUG": "-fsanitize=address,undefined"
       }

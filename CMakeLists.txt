@@ -35,6 +35,9 @@ endif()
 
 project(path_to_regex LANGUAGES CXX VERSION 1.0.0)
 
+include(CMakePackageConfigHelpers)
+include(GNUInstallDirs)
+
 list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 if(PROJECT_IS_TOP_LEVEL)
@@ -51,6 +54,16 @@ option(PATH_TO_REGEX_BUILD_TESTS "Build tests" OFF)
 option(PATH_TO_REGEX_CODECOV "Add test coverage" OFF)
 option(PATH_TO_REGEX_USE_BUNDLED_RE2 "Build pinned RE2 when no parent target exists" ON)
 
+set(path_to_regex_install_default OFF)
+if(NOT PATH_TO_REGEX_USE_BUNDLED_RE2)
+  set(path_to_regex_install_default ON)
+endif()
+option(PATH_TO_REGEX_INSTALL "Generate installable CMake package files" ${path_to_regex_install_default})
+
+if(PATH_TO_REGEX_INSTALL AND PATH_TO_REGEX_USE_BUNDLED_RE2)
+  message(FATAL_ERROR "Installable packages require PATH_TO_REGEX_USE_BUNDLED_RE2=OFF")
+endif()
+
 # Bundled Abseil checks the language mode during configuration.
 if(PATH_TO_REGEX_USE_BUNDLED_RE2 AND NOT TARGET re2::re2
    AND NOT DEFINED CMAKE_CXX_STANDARD AND CMAKE_CXX_STANDARD_DEFAULT LESS 17)
@@ -64,6 +77,9 @@ add_library(${PROJECT_NAME})
 add_library("path_to_regex::path_to_regex" ALIAS ${PROJECT_NAME})
 
 set(path_to_regex_private_files
+  .clang-format
+  .github/workflows/build-and-test.yml
+  .gitignore
   src/detail/compiled_pattern.cpp
   src/detail/compiled_pattern.h
   src/path_to_regex.cpp
@@ -72,11 +88,16 @@ set(path_to_regex_private_files
   3rdparty/gtest/CMakeLists.txt
   3rdparty/re2/CMakeLists.txt
   cmake/FindRE2.cmake
+  cmake/path_to_regexConfig.cmake.in
+  tests/package/CMakeLists.txt
+  tests/package/main.cpp
   CMakeLists.txt
   CMakePresets.json
   LICENSE
   README.md
 )
+
+set_source_files_properties(tests/package/main.cpp PROPERTIES HEADER_FILE_ONLY ON)
 
 target_sources(${PROJECT_NAME}
   PRIVATE
@@ -97,9 +118,7 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 
-target_link_libraries(${PROJECT_NAME} PRIVATE
-  re2::re2
-)
+target_link_libraries(${PROJECT_NAME} PRIVATE re2::re2)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
   CXX_EXTENSIONS OFF
@@ -134,4 +153,50 @@ endif()
 
 if(PATH_TO_REGEX_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)
+endif()
+
+if(PATH_TO_REGEX_INSTALL)
+  set(path_to_regex_cmake_install_dir "${CMAKE_INSTALL_LIBDIR}/cmake/path_to_regex")
+
+  install(TARGETS ${PROJECT_NAME}
+    EXPORT path_to_regex_targets
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+  )
+
+  install(EXPORT path_to_regex_targets
+    FILE path_to_regexTargets.cmake
+    NAMESPACE path_to_regex::
+    DESTINATION "${path_to_regex_cmake_install_dir}"
+  )
+
+  set(PATH_TO_REGEX_PACKAGE_NEEDS_RE2 OFF)
+  if(path_to_regex_library_type STREQUAL "STATIC_LIBRARY")
+    set(PATH_TO_REGEX_PACKAGE_NEEDS_RE2 ON)
+  endif()
+
+  configure_package_config_file(
+    cmake/path_to_regexConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/path_to_regexConfig.cmake"
+    INSTALL_DESTINATION "${path_to_regex_cmake_install_dir}"
+  )
+
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/path_to_regexConfigVersion.cmake"
+    COMPATIBILITY SameMajorVersion
+  )
+
+  install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/path_to_regexConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/path_to_regexConfigVersion.cmake"
+    DESTINATION "${path_to_regex_cmake_install_dir}"
+  )
+
+  if(PATH_TO_REGEX_PACKAGE_NEEDS_RE2)
+    install(FILES cmake/FindRE2.cmake DESTINATION "${path_to_regex_cmake_install_dir}")
+  endif()
+
+  install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/path_to_regex")
 endif()
