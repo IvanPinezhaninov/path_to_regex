@@ -1,0 +1,2 @@
+/_matrix/client/v3/rooms/:roomId/state/:eventType{/:stateKey}
+/_matrix/client/v3/rooms/room/state/topic/name

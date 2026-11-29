@@ -101,6 +101,7 @@ jobs:
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Debug
+          -DPATH_TO_REGEX_BUILD_FUZZER=ON
           -DCMAKE_CXX_COMPILER=clang++
           '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer'
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
@@ -113,6 +114,13 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: ctest --test-dir build --output-on-failure
+
+      - name: Fuzz URL patterns
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          mkdir -p build/seeds
+          build/tests/fuzz/path_to_regex_fuzz -runs=10000 -max_len=4096 build/seeds tests/fuzz/seeds
 
   coverage:
     name: Linux GCC coverage
