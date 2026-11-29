@@ -26,12 +26,17 @@ namespace {
 
 using parameter = std::pair<std::string_view, std::string_view>;
 
-struct route_case {
+struct RouteCase {
   std::string_view pattern;
   std::string_view path;
   bool matched;
   std::vector<parameter> parameters;
 };
+
+void PrintTo(const RouteCase& test, std::ostream* stream)
+{
+  *stream << test.pattern << " ~ " << test.path;
+}
 
 path_to_regex::matcher_options url_options()
 {
@@ -40,7 +45,7 @@ path_to_regex::matcher_options url_options()
   return options;
 }
 
-void expect_route(const route_case& test)
+void expect_route(const RouteCase& test)
 {
   SCOPED_TRACE("Pattern: " + std::string{test.pattern} + ", path: " + std::string{test.path});
   const auto route = path_to_regex::match(test.pattern, url_options());
@@ -117,6 +122,12 @@ TEST(UrlRouteTest, LimitsGenericConstraintInput)
   const auto bounded = path_to_regex::match("/:value(\\d{5})", options);
   EXPECT_FALSE(bounded("/12345").matched);
 
+  const auto ambiguous = path_to_regex::match("/:a-:b(.+)", options);
+  const auto split = ambiguous("/a-b-c-d");
+  ASSERT_TRUE(split.matched);
+  EXPECT_EQ(split.params.at("a"), "a-b");
+  EXPECT_EQ(split.params.at("b"), "c-d");
+
   const auto composite = path_to_regex::match("/:first([a-z]+)-:second([a-z]+)", options);
   EXPECT_TRUE(composite("/abcd-efgh").matched);
   EXPECT_FALSE(composite("/abcde-efgh").matched);
@@ -159,55 +170,125 @@ TEST(UrlRouteTest, ExposesRouterIndexMetadata)
   EXPECT_EQ(optional.indexable_segment_count(), 0U);
 }
 
-TEST(UrlRouteTest, MatchesSupportedRoutes)
+TEST(UrlRouteTest, ReconsidersEarlierDelimitersForConstrainedSegments)
 {
-  const std::vector<route_case> tests{
-      {"", "/", true, {}},
-      {"foo/bar", "/foo/bar", true, {}},
-      {"/foo", "/foo/", true, {}},
-      {"/foo", "/FOO", false, {}},
-      {"/caf\xC3\xA9", "/caf\xC3\xA9", true, {}},
-      {"/a%2Fb", "/a/b", false, {}},
-      {"/:foo", "/x", true, {{"foo", "x"}}},
-      {"/:foo/:bar", "/x/y", true, {{"foo", "x"}, {"bar", "y"}}},
-      {"/:foo", "/a%2Fb", true, {{"foo", "a%2Fb"}}},
-      {"/:name.:ext", "/archive.tar.gz", true, {{"name", "archive"}, {"ext", "tar.gz"}}},
-      {"/:name.:ext", "/.hidden", false, {}},
-      {"/download/:name.json", "/download/report.json", true, {{"name", "report"}}},
-      {"/v:version", "/v2", true, {{"version", "2"}}},
-      {"/:first-:second-:third", "/a-b-c", true, {{"first", "a"}, {"second", "b"}, {"third", "c"}}},
-      {"/users/:id?", "/users", true, {}},
-      {"/users/:id?", "/users/7", true, {{"id", "7"}}},
-      {"/:locale?/users/:id", "/users/7", true, {{"id", "7"}}},
-      {"/:locale?/users/:id", "/en/users/7", true, {{"locale", "en"}, {"id", "7"}}},
-      {"/:first?/:second?/:required", "/one/value", true, {{"first", "one"}, {"required", "value"}}},
-      {"/rooms/:roomId/state/:eventType{/:stateKey}",
-       "/rooms/room/state/topic",
-       true,
-       {{"roomId", "room"}, {"eventType", "topic"}}},
-      {"/rooms/:roomId/state/:eventType{/:stateKey}",
-       "/rooms/room/state/topic/name",
-       true,
-       {{"roomId", "room"}, {"eventType", "topic"}, {"stateKey", "name"}}},
-      {"/items{/:id([0-9]{2})}", "/items", true, {}},
-      {"/items{/:id([0-9]{2})}", "/items/42", true, {{"id", "42"}}},
-      {"/*path", "/x/y", true, {{"path", "x/y"}}},
-      {"/files/*path", "/files", false, {}},
-      {"/:bucket/*path", "/images/icons/a.svg", true, {{"bucket", "images"}, {"path", "icons/a.svg"}}},
-      {"/:value(\\d{3})", "/111", true, {{"value", "111"}}},
-      {"/:value([0-9a-fA-F]+)", "/01aB", true, {{"value", "01aB"}}},
-      {"/:value(uuid)",
-       "/123e4567-e89b-12d3-a456-426614174000",
-       true,
-       {{"value", "123e4567-e89b-12d3-a456-426614174000"}}},
-      {"/:value(open|closed|pending)", "/closed", true, {{"value", "closed"}}},
-      {"/:value([a-z]{2}[0-9]{2})", "/AB12", false, {}},
-      {"/:name([a-z]+)-:id([0-9]+)", "/item-42", true, {{"name", "item"}, {"id", "42"}}},
-      {"/:kind((foo|bar))-:id", "/bar-7", true, {{"kind", "bar"}, {"id", "7"}}},
-  };
-
-  for (const auto& test : tests)
-    expect_route(test);
+  const auto route = path_to_regex::match("/:left-:middle(^x$)-:right", url_options());
+  path_to_regex::matcher::parameters params;
+  ASSERT_TRUE(route.match(path_to_regex::url_path_view{"/a-b-x-c"}, params));
+  EXPECT_EQ(params.find("left"), "a-b");
+  EXPECT_EQ(params.find("middle"), "x");
+  EXPECT_EQ(params.find("right"), "c");
 }
+
+class UrlRouteCases : public testing::TestWithParam<RouteCase> {};
+TEST_P(UrlRouteCases, Matches)
+{
+  expect_route(GetParam());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Routes, UrlRouteCases,
+    testing::ValuesIn(std::vector<RouteCase>{
+        {"", "/", true, {}},
+        {"foo/bar", "/foo/bar", true, {}},
+        {"/foo", "/foo/", true, {}},
+        {"/foo", "/FOO", false, {}},
+        {"/caf\xC3\xA9", "/caf\xC3\xA9", true, {}},
+        {"/a%2Fb", "/a/b", false, {}},
+        {"/:foo", "/x", true, {{"foo", "x"}}},
+        {"/:foo/:bar", "/x/y", true, {{"foo", "x"}, {"bar", "y"}}},
+        {"/:foo", "/a%2Fb", true, {{"foo", "a%2Fb"}}},
+        {"/:name.:ext", "/archive.tar.gz", true, {{"name", "archive"}, {"ext", "tar.gz"}}},
+        {"/:name.:ext", "/.hidden", false, {}},
+        {"/download/:name.json", "/download/report.json", true, {{"name", "report"}}},
+        {"/v:version", "/v2", true, {{"version", "2"}}},
+        {"/:first-:second-:third", "/a-b-c", true, {{"first", "a"}, {"second", "b"}, {"third", "c"}}},
+        {"/users/:id?", "/users", true, {}},
+        {"/users/:id?", "/users/7", true, {{"id", "7"}}},
+        {"/:locale?/users/:id", "/users/7", true, {{"id", "7"}}},
+        {"/:locale?/users/:id", "/en/users/7", true, {{"locale", "en"}, {"id", "7"}}},
+        {"/:first?/:second?/:required", "/one/value", true, {{"first", "one"}, {"required", "value"}}},
+        {"/rooms/:roomId/state/:eventType{/:stateKey}",
+         "/rooms/room/state/topic",
+         true,
+         {{"roomId", "room"}, {"eventType", "topic"}}},
+        {"/rooms/:roomId/state/:eventType{/:stateKey}",
+         "/rooms/room/state/topic/name",
+         true,
+         {{"roomId", "room"}, {"eventType", "topic"}, {"stateKey", "name"}}},
+        {"/items{/:id([0-9]{2})}", "/items", true, {}},
+        {"/items{/:id([0-9]{2})}", "/items/42", true, {{"id", "42"}}},
+        {"/*path", "/x/y", true, {{"path", "x/y"}}},
+        {"/files/*path", "/files", false, {}},
+        {"/:bucket/*path", "/images/icons/a.svg", true, {{"bucket", "images"}, {"path", "icons/a.svg"}}},
+        {"/:value(\\d{3})", "/111", true, {{"value", "111"}}},
+        {"/:value([0-9a-fA-F]+)", "/01aB", true, {{"value", "01aB"}}},
+        {"/:value(uuid)",
+         "/123e4567-e89b-12d3-a456-426614174000",
+         true,
+         {{"value", "123e4567-e89b-12d3-a456-426614174000"}}},
+        {"/:value(open|closed|pending)", "/closed", true, {{"value", "closed"}}},
+        {"/:value([a-z]{2}[0-9]{2})", "/AB12", false, {}},
+        {"/:name([a-z]+)-:id([0-9]+)", "/item-42", true, {{"name", "item"}, {"id", "42"}}},
+        {"/:kind((foo|bar))-:id", "/bar-7", true, {{"kind", "bar"}, {"id", "7"}}},
+        {"/", "/", true, {}},
+        {"/", "/x", false, {}},
+        {"/foo", "/", false, {}},
+        {"/foo", "/foo", true, {}},
+        {"/foo/", "/foo", true, {}},
+        {"/foo/", "/foo/", true, {}},
+        {"/foo", "/foo/bar", false, {}},
+        {"/a%2Fb", "/a%2Fb", true, {}},
+        {"/:foo", "/", false, {}},
+        {"/:foo", "/x/", true, {{"foo", "x"}}},
+        {"/:foo", "/x/y", false, {}},
+        {"/:foo/:bar", "/x", false, {}},
+        {"/:foo/:bar", "/x/y/", true, {{"foo", "x"}, {"bar", "y"}}},
+        {"/:foo/:bar", "/x/y/z", false, {}},
+        {"/foo/:bar", "/foo/y", true, {{"bar", "y"}}},
+        {"/:foo/bar", "/x/bar", true, {{"foo", "x"}}},
+        {"/:scope/:id", "/api/42", true, {{"scope", "api"}, {"id", "42"}}},
+        {"/:name.:ext", "/archive.tar", true, {{"name", "archive"}, {"ext", "tar"}}},
+        {"/:name.:ext", "/archive", false, {}},
+        {"/download/:name.:ext", "/download/archive.zip", true, {{"name", "archive"}, {"ext", "zip"}}},
+        {"/download/file.:ext", "/download/file.zip", true, {{"ext", "zip"}}},
+        {"/download/:name.json", "/download/.json", false, {}},
+        {"/users/:id?", "/users/7/extra", false, {}},
+        {"/:first?/:second?/:required", "/value", true, {{"required", "value"}}},
+        {"/:first?/:second?/:required",
+         "/one/two/value",
+         true,
+         {{"first", "one"}, {"second", "two"}, {"required", "value"}}},
+        {"/download/:serverName/:mediaId{/:fileName}",
+         "/download/example.org/abc",
+         true,
+         {{"serverName", "example.org"}, {"mediaId", "abc"}}},
+        {"/download/:serverName/:mediaId{/:fileName}",
+         "/download/example.org/abc/photo.jpg",
+         true,
+         {{"serverName", "example.org"}, {"mediaId", "abc"}, {"fileName", "photo.jpg"}}},
+        {"/download/:serverName/:mediaId{/:fileName}", "/download/example.org/abc/a/b", false, {}},
+        {"/items{/:id([0-9]{2})}", "/items/4", false, {}},
+        {"/*path", "/", false, {}},
+        {"/*path", "/x", true, {{"path", "x"}}},
+        {"/*path", "/x/", true, {{"path", "x"}}},
+        {"/files/*path", "/files/a", true, {{"path", "a"}}},
+        {"/files/*path", "/files/a/b.txt", true, {{"path", "a/b.txt"}}},
+        {"/:value(\\d{3})", "/1", false, {}},
+        {"/:value([0-9]+)", "/12345", true, {{"value", "12345"}}},
+        {"/:value([0-9]+)", "/12a", false, {}},
+        {"/:value([0-9a-fA-F]+)", "/xyz", false, {}},
+        {"/:value(uuid)", "/123e4567e89b12d3a456426614174000", false, {}},
+        {"/:value(open|closed|pending)", "/other", false, {}},
+        {"/:value([a-z]{2}[0-9]{2})", "/ab12", true, {{"value", "ab12"}}},
+        {"/v:version([0-9]+)", "/v12", true, {{"version", "12"}}},
+        {"/v:version([0-9]+)", "/vnext", false, {}},
+        {"/:name([a-z]+)-:id([0-9]+)", "/item-other", false, {}},
+        {"/:lang?", "/", true, {}},
+        {"/:a(.*)-:b", "/-x", false, {}},
+        {"/:a(^[a-z]+$)-:b", "/abc-x", true, {{"a", "abc"}, {"b", "x"}}},
+        {"/:a(.*)-:b", "/a-b-c", true, {{"a", "a"}, {"b", "b-c"}}},
+        {"/:a", "/x//", false, {}},
+    }));
 
 } // namespace

@@ -43,10 +43,12 @@ struct RouteSet final {
 
 RouteSet makeRoutes(std::size_t count, std::string_view suffix)
 {
+  path_to_regex::matcher_options options;
+  options.syntax = path_to_regex::pattern_syntax::url_path;
   RouteSet result;
   result.routes.reserve(count);
   for (std::size_t i = 0; i < count; ++i)
-    result.routes.emplace_back(path_to_regex::match("/api/item" + std::to_string(i) + std::string{suffix}));
+    result.routes.emplace_back(path_to_regex::match("/api/item" + std::to_string(i) + std::string{suffix}, options));
 
   const bool hasParameter = !suffix.empty();
   result.first = hasParameter ? "/api/item0/42" : "/api/item0";
@@ -60,12 +62,13 @@ void runCase(const RouteSet& routes, std::string_view kind, std::string_view pos
              std::size_t iterations = 0)
 {
   if (iterations == 0) iterations = std::max<std::size_t>(1000, 200000 / routes.routes.size());
-  path_to_regex::matcher::view_result match_result;
+  path_to_regex::matcher::parameters match_result;
+  const path_to_regex::url_path_view path{target};
 
   auto scan = [&] {
     bool matched = false;
     for (const auto& route : routes.routes) {
-      if (!route.match(target, match_result)) continue;
+      if (!route.match(path, match_result)) continue;
       matched = true;
       break;
     }
@@ -102,7 +105,9 @@ void runCompositeCase()
   path += 'Y';
 
   RouteSet routes;
-  routes.routes.emplace_back(path_to_regex::match(pattern));
+  path_to_regex::matcher_options options;
+  options.syntax = path_to_regex::pattern_syntax::url_path;
+  routes.routes.emplace_back(path_to_regex::match(pattern, options));
   runCase(routes, "composite", "adversarial-miss", path, 1000);
 }
 

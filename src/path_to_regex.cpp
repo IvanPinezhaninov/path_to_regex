@@ -19,40 +19,72 @@
 
 #include "detail/compiled_pattern.h"
 
+#include <stdexcept>
 #include <utility>
 
 namespace path_to_regex {
 
-bool matcher::view_result::matched() const noexcept
+url_path_view::url_path_view(std::string_view path) noexcept
+  : m_source{path}
+{
+  if (path.empty() || path.front() != '/') return;
+  path.remove_prefix(1);
+  while (!path.empty()) {
+    const auto slash = path.find('/');
+    if (slash == 0) return;
+    if (m_size == capacity) {
+      m_too_many = true;
+      return;
+    }
+    m_segments[m_size++] = path.substr(0, slash);
+    if (slash == std::string_view::npos) break;
+    path.remove_prefix(slash + 1);
+  }
+  m_valid = true;
+}
+
+matcher::parameters::parameters(parameter_view single) noexcept
+  : m_matched{true}
+  , m_size{1}
+  , m_values{single}
+{}
+
+bool matcher::parameters::matched() const noexcept
 {
   return m_matched;
 }
 
-bool matcher::view_result::empty() const noexcept
+bool matcher::parameters::empty() const noexcept
 {
   return m_size == 0;
 }
 
-std::size_t matcher::view_result::size() const noexcept
+std::size_t matcher::parameters::size() const noexcept
 {
   return m_size;
 }
 
-matcher::view_result::const_iterator matcher::view_result::begin() const noexcept
+matcher::parameters::const_iterator matcher::parameters::begin() const noexcept
 {
   return m_values.data();
 }
 
-matcher::view_result::const_iterator matcher::view_result::end() const noexcept
+matcher::parameters::const_iterator matcher::parameters::end() const noexcept
 {
   return m_values.data() + m_size;
 }
 
-std::optional<std::string_view> matcher::view_result::find(std::string_view name) const noexcept
+std::optional<std::string_view> matcher::parameters::find(std::string_view name) const noexcept
 {
   for (const auto& value : *this)
     if (value.name == name) return value.value;
   return std::nullopt;
+}
+
+std::string_view matcher::parameters::at(std::string_view name) const
+{
+  if (const auto value = find(name)) return *value;
+  throw std::out_of_range{"missing path parameter"};
 }
 
 matcher::matcher(std::shared_ptr<const details::compiled_pattern> pattern) noexcept
@@ -78,6 +110,11 @@ matcher::result matcher::operator()(std::string_view path) const
 }
 
 bool matcher::match(std::string_view path, view_result& output) const
+{
+  return details::match_pattern(*m_pattern, path, output);
+}
+
+bool matcher::match(const url_path_view& path, parameters& output) const
 {
   return details::match_pattern(*m_pattern, path, output);
 }

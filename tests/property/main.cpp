@@ -28,17 +28,16 @@ namespace {
 
 using captures = std::pair<std::string_view, std::string_view>;
 
-std::optional<captures> reference_match(std::string_view segment, std::string_view delimiter,
-                                        std::string_view suffix)
+std::optional<captures> reference_match(std::string_view segment, std::string_view delimiter, std::string_view suffix,
+                                        std::size_t limit)
 {
-  if (segment.size() <= suffix.size() || segment.substr(segment.size() - suffix.size()) != suffix)
-    return std::nullopt;
+  if (segment.size() <= suffix.size() || segment.substr(segment.size() - suffix.size()) != suffix) return std::nullopt;
   segment.remove_suffix(suffix.size());
 
   auto position = segment.find(delimiter, 1);
   while (position != std::string_view::npos) {
     const auto right = segment.substr(position + delimiter.size());
-    if (!right.empty()) return captures{segment.substr(0, position), right};
+    if (!right.empty() && right.size() <= limit) return captures{segment.substr(0, position), right};
     position = segment.find(delimiter, position + 1);
   }
   return std::nullopt;
@@ -62,16 +61,21 @@ TEST(PropertyTest, CompositeSegmentsMatchAnIndependentReference)
   generate_strings(segments, current, 5);
 
   for (const auto delimiter : {std::string_view{"-"}, std::string_view{"."}, std::string_view{"--"}}) {
-    const auto matcher = path_to_regex::match("/:left" + std::string{delimiter} + ":right#Z");
-    for (const auto& segment : segments) {
-      SCOPED_TRACE("Delimiter: " + std::string{delimiter} + ", segment: " + segment);
-      const auto expected = reference_match(segment, delimiter, "#Z");
-      const auto path = '/' + segment;
-      path_to_regex::matcher::view_result actual;
-      EXPECT_EQ(matcher.match(path, actual), expected.has_value());
-      if (!expected) continue;
-      EXPECT_EQ(actual.find("left"), expected->first);
-      EXPECT_EQ(actual.find("right"), expected->second);
+    for (const auto limit : {2U, 5U}) {
+      path_to_regex::matcher_options options;
+      options.syntax = path_to_regex::pattern_syntax::url_path;
+      options.constraint_segment_limit = limit;
+      const auto matcher = path_to_regex::match("/:left" + std::string{delimiter} + ":right(.+)#Z", options);
+      for (const auto& segment : segments) {
+        SCOPED_TRACE("Delimiter: " + std::string{delimiter} + ", segment: " + segment);
+        const auto expected = reference_match(segment, delimiter, "#Z", limit);
+        const auto path = '/' + segment;
+        path_to_regex::matcher::view_result actual;
+        EXPECT_EQ(matcher.match(path, actual), expected.has_value());
+        if (!expected) continue;
+        EXPECT_EQ(actual.find("left"), expected->first);
+        EXPECT_EQ(actual.find("right"), expected->second);
+      }
     }
   }
 }

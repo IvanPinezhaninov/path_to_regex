@@ -77,6 +77,27 @@ TEST(MatcherTest, KeepsNestedConstraintGroupsOutOfParameterIndexes)
   EXPECT_EQ(params.at("id"), "7");
 }
 
+TEST(MatcherTest, PreservesRelativeAndWindowsCaptureIndices)
+{
+  for (const char separator : {'/', '\\'}) {
+    const std::string prefix = separator == '/' ? "foo" : "C:";
+    const auto matcher = path_to_regex::match(prefix + separator + ":kind((foo|bar))" + separator + ":id");
+    const auto result = matcher(prefix + separator + "bar" + separator + "42");
+    ASSERT_TRUE(result.matched);
+    EXPECT_EQ(result.params.at("id"), "42");
+  }
+}
+
+TEST(MatcherTest, LocatesParametersAfterManyInternalCaptureGroups)
+{
+  const std::string inner = std::string(20, '(') + 'x' + std::string(20, ')');
+  const auto matcher = path_to_regex::match("relative/:pathParam(" + inner + ")/:id");
+  const auto result = matcher("relative/x/42");
+  ASSERT_TRUE(result.matched);
+  EXPECT_EQ(result.params.at("pathParam"), "x");
+  EXPECT_EQ(result.params.at("id"), "42");
+}
+
 TEST(MatcherTest, SupportsOptionalCompleteSegments)
 {
   const auto matcher = path_to_regex::match("/users/:id?");

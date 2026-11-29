@@ -29,8 +29,9 @@ namespace path_to_regex::details {
 
 class regular_expression {
 public:
-  regular_expression(std::string expression, case_sensitivity sensitivity, bool never_capture)
-    : m_value{std::move(expression), options(sensitivity, never_capture)}
+  regular_expression(std::string expression, case_sensitivity sensitivity, bool never_capture,
+                     bool byte_pattern = false)
+    : m_value{std::move(expression), options(sensitivity, never_capture, byte_pattern)}
   {
     if (!m_value.ok()) throw std::invalid_argument{"invalid regular expression: " + m_value.error()};
   }
@@ -46,16 +47,20 @@ public:
     return m_value.Match(input, 0, value.size(), re2::RE2::ANCHOR_BOTH, captures, capture_count);
   }
 
-  [[nodiscard]] int capture_count() const noexcept
+  int named_group(const std::string& name) const
   {
-    return m_value.NumberOfCapturingGroups();
+    return m_value.NamedCapturingGroups().at(name);
   }
 
 private:
-  static re2::RE2::Options options(case_sensitivity sensitivity, bool never_capture)
+  static re2::RE2::Options options(case_sensitivity sensitivity, bool never_capture, bool byte_pattern)
   {
     re2::RE2::Options result;
     result.set_log_errors(false);
+    if (byte_pattern) {
+      result.set_encoding(re2::RE2::Options::EncodingLatin1);
+      result.set_dot_nl(true);
+    }
     result.set_case_sensitive(sensitivity == case_sensitivity::case_sensitive);
     result.set_never_capture(never_capture);
     return result;
@@ -130,21 +135,18 @@ inline bool valid_parameter_name_character(unsigned char ch)
 inline std::size_t constraint_end(std::string_view value, std::size_t open);
 inline std::size_t optional_group_end(std::string_view pattern, std::size_t open);
 
-inline std::string make_pattern(const std::string& path, std::vector<std::string>& keys, char separator)
+inline std::string make_pattern(const std::string& path, std::vector<std::string>& keys, char separator,
+                                const std::string& group_prefix)
 {
   std::string pattern;
-  const auto append_default_parameter = [&] {
-    pattern += "([^\\";
-    pattern += separator;
-    pattern += "]+?)";
-  };
+  const auto open_parameter = [&] { pattern += "(?P<" + group_prefix + std::to_string(keys.size()) + '>'; };
 
   for (std::size_t position = 0; position < path.size();) {
     const char ch = path[position];
     if (ch == '{') {
       const auto close = optional_group_end(path, position);
       if (close != std::string_view::npos) {
-        auto subpattern = make_pattern(path.substr(position + 1, close - position - 1), keys, separator);
+        auto subpattern = make_pattern(path.substr(position + 1, close - position - 1), keys, separator, group_prefix);
         if (!subpattern.empty()) pattern += "(?:" + subpattern + ")?";
         position = close + 1;
         continue;
@@ -157,16 +159,19 @@ inline std::string make_pattern(const std::string& path, std::vector<std::string
       while (position < path.size() && valid_parameter_name_character(static_cast<unsigned char>(path[position])))
         ++position;
       keys.push_back(percent_decode(std::string_view{path}.substr(name_start, position - name_start)));
+      open_parameter();
 
       if (position < path.size() && path[position] == '(') {
         const auto close = constraint_end(path, position);
         if (close != std::string_view::npos && close != position + 1) {
-          pattern.append(path, position, close - position + 1);
+          pattern.append(path, position + 1, close - position);
           position = close + 1;
           continue;
         }
       }
-      append_default_parameter();
+      pattern += "[^\\";
+      pattern += separator;
+      pattern += "]+?)";
       continue;
     }
 
@@ -176,7 +181,8 @@ inline std::string make_pattern(const std::string& path, std::vector<std::string
       while (position < path.size() && valid_parameter_name_character(static_cast<unsigned char>(path[position])))
         ++position;
       keys.push_back(percent_decode(std::string_view{path}.substr(name_start, position - name_start)));
-      pattern += "(\\S+?)";
+      open_parameter();
+      pattern += "\\S+?)";
       continue;
     }
 
@@ -189,11 +195,11 @@ inline std::string make_pattern(const std::string& path, std::vector<std::string
   return pattern;
 }
 
-inline std::string make_pattern(std::string_view path, std::vector<std::string>& keys)
+inline std::string make_pattern(std::string_view path, std::vector<std::string>& keys, const std::string& group_prefix)
 {
   auto encoded_path = percent_encode(path);
   auto separator = find_separator(path);
-  auto pattern = make_pattern(encoded_path, keys, separator);
+  auto pattern = make_pattern(encoded_path, keys, separator, group_prefix);
   if (pattern.empty() || pattern.back() != separator) {
     pattern += '\\';
     pattern += separator;
@@ -368,7 +374,6 @@ struct fast_constraint {
   std::size_t minimum_size = 0;
   std::size_t maximum_size = 0;
   std::vector<std::string> alternatives;
-  std::string expression_source;
   std::unique_ptr<const regular_expression> expression;
 };
 
@@ -384,27 +389,25 @@ struct fast_segment {
   bool wildcard = false;
   std::size_t wildcard_key_index = 0;
   std::vector<fast_component> components;
-  std::vector<std::size_t> capture_component_indices;
-  std::vector<std::size_t> capture_key_indices;
-  std::unique_ptr<const regular_expression> expression;
+  bool memoize_splits = false;
+  std::unique_ptr<const regular_expression> literal_delimiters;
+  std::vector<std::size_t> capture_keys;
 };
 
 struct fast_pattern {
-  static constexpr std::size_t maximum_segments = 64;
+  static constexpr std::size_t maximum_segments = url_path_view::capacity;
   static constexpr std::size_t maximum_parameters = matcher::view_result::capacity;
 
   case_sensitivity sensitivity = case_sensitivity::case_sensitive;
   match_mode mode = match_mode::exact;
   trailing_slash_policy trailing_slash = trailing_slash_policy::ignore;
   std::size_t constraint_segment_limit = 0;
-  std::size_t parameter_count = 0;
   std::size_t indexable_segments = 0;
   std::vector<fast_segment> segments;
   std::string literal_path;
   std::string literal_prefix;
   bool literal_only = false;
   bool pattern_has_trailing_slash = false;
-  bool strict_url_path = false;
 
   [[nodiscard]] std::optional<std::string_view> indexable_literal(std::size_t index) const noexcept
   {
@@ -456,15 +459,19 @@ struct fast_pattern {
   }
 
   bool match_components(const fast_segment& pattern, std::size_t component_index, std::string_view value,
-                        std::size_t value_index, std::array<std::string_view, maximum_parameters>& captures) const
+                        std::size_t value_index, std::array<std::string_view, maximum_parameters>& captures,
+                        std::vector<std::unordered_set<std::size_t>>& visited) const
   {
+    // Feasibility of the remaining suffix depends only on these two indices.
+    if (!visited.empty() && !visited[component_index].insert(value_index).second) return false;
     if (component_index == pattern.components.size()) return value_index == value.size();
     const auto& component = pattern.components[component_index];
     if (component.type == fast_component::kind::literal) {
       if (value_index + component.value.size() > value.size() ||
           !equal_string(value.substr(value_index, component.value.size()), component.value, sensitivity))
         return false;
-      return match_components(pattern, component_index + 1, value, value_index + component.value.size(), captures);
+      return match_components(pattern, component_index + 1, value, value_index + component.value.size(), captures,
+                              visited);
     }
 
     const auto saved = captures[component.key_index];
@@ -476,12 +483,22 @@ struct fast_pattern {
     }
 
     const auto& delimiter = pattern.components[component_index + 1].value;
+    if (component_index + 2 == pattern.components.size()) {
+      if (value.size() - value_index <= delimiter.size()) return false;
+      const auto end = value.size() - delimiter.size();
+      const auto captured = value.substr(value_index, end - value_index);
+      if (!equal_string(value.substr(end), delimiter, sensitivity) ||
+          !matches_constraint(component.constraint, captured))
+        return false;
+      captures[component.key_index] = captured;
+      return true;
+    }
     auto delimiter_position = find_string(value, delimiter, value_index + 1, sensitivity);
     while (delimiter_position != std::string_view::npos) {
       const auto captured = value.substr(value_index, delimiter_position - value_index);
       if (matches_constraint(component.constraint, captured)) {
         captures[component.key_index] = captured;
-        if (match_components(pattern, component_index + 1, value, delimiter_position, captures)) return true;
+        if (match_components(pattern, component_index + 1, value, delimiter_position, captures, visited)) return true;
       }
       captures[component.key_index] = saved;
       delimiter_position = find_string(value, delimiter, delimiter_position + 1, sensitivity);
@@ -492,19 +509,22 @@ struct fast_pattern {
   bool match_segment(const fast_segment& pattern, std::string_view value,
                      std::array<std::string_view, maximum_parameters>& captures) const
   {
-    if (!pattern.expression) return match_components(pattern, 0, value, 0, captures);
-
-    std::array<re2::StringPiece, maximum_parameters + 1> matches{};
-    if (!pattern.expression->match(value, matches.data(), static_cast<int>(pattern.capture_key_indices.size() + 1)))
+    const auto& last = pattern.components.back();
+    if (pattern.memoize_splits && last.type == fast_component::kind::literal &&
+        (value.size() < last.value.size() ||
+         !equal_string(value.substr(value.size() - last.value.size()), last.value, sensitivity)))
       return false;
-    for (std::size_t i = 0; i < pattern.capture_key_indices.size(); ++i) {
-      const auto& captured = matches[i + 1];
-      const auto captured_view = std::string_view{captured.data(), captured.size()};
-      if (!matches_constraint(pattern.components[pattern.capture_component_indices[i]].constraint, captured_view))
+    if (pattern.literal_delimiters) {
+      std::array<re2::StringPiece, maximum_parameters + 1> groups{};
+      if (!pattern.literal_delimiters->match(value, groups.data(), static_cast<int>(pattern.capture_keys.size() + 1)))
         return false;
-      captures[pattern.capture_key_indices[i]] = captured_view;
+      for (std::size_t i = 0; i < pattern.capture_keys.size(); ++i)
+        captures[pattern.capture_keys[i]] = {groups[i + 1].data(), groups[i + 1].size()};
+      return true;
     }
-    return true;
+    std::vector<std::unordered_set<std::size_t>> visited;
+    if (pattern.memoize_splits) visited.resize(pattern.components.size() + 1);
+    return match_components(pattern, 0, value, 0, captures, visited);
   }
 
   static void clear_captures(const fast_segment& segment, std::array<std::string_view, maximum_parameters>& captures)
@@ -513,23 +533,8 @@ struct fast_pattern {
       if (component.type == fast_component::kind::parameter) captures[component.key_index] = {};
   }
 
-  static bool valid_input_segments(std::string_view path)
-  {
-    if (path == "/") return true;
-    std::size_t count = 0;
-    std::string_view remaining = path.substr(1);
-    while (!remaining.empty()) {
-      if (++count > maximum_segments) return false;
-      const auto slash = remaining.find('/');
-      if (slash == 0) return false;
-      remaining = slash == std::string_view::npos ? std::string_view{} : remaining.substr(slash + 1);
-    }
-    return true;
-  }
-
-  bool match_from(const std::array<std::string_view, maximum_segments>& input, std::size_t input_size,
-                  std::size_t pattern_index, std::size_t input_index,
-                  std::array<std::string_view, maximum_parameters>& captures) const
+  bool match_from(const std::string_view* input, std::size_t input_size, std::size_t pattern_index,
+                  std::size_t input_index, std::array<std::string_view, maximum_parameters>& captures) const
   {
     if (pattern_index == segments.size()) return mode == match_mode::prefix || input_index == input_size;
     const auto& segment = segments[pattern_index];
@@ -551,10 +556,10 @@ struct fast_pattern {
     return false;
   }
 
-  bool match(std::string_view path, std::array<std::string_view, maximum_parameters>& captures) const
+  // A definitive literal match or rejection avoids walking the parsed segments.
+  std::optional<bool> check_literals(std::string_view& path) const
   {
-    std::fill_n(captures.begin(), parameter_count, std::string_view{});
-    if (path.empty()) return !strict_url_path && segments.empty();
+    if (path.empty()) return segments.empty();
     if (path.front() != '/') return false;
     const bool has_trailing_slash = path.size() > 1 && path.back() == '/';
     if (trailing_slash == trailing_slash_policy::strict && has_trailing_slash != pattern_has_trailing_slash)
@@ -562,14 +567,19 @@ struct fast_pattern {
     if (has_trailing_slash) path.remove_suffix(1);
     if (literal_only) {
       if (mode == match_mode::exact) return equal_string(path, literal_path, sensitivity);
-      const bool matched = literal_path == "/" || equal_string(path, literal_path, sensitivity) ||
-                           (path.size() > literal_path.size() && path[literal_path.size()] == '/' &&
-                            equal_string(path.substr(0, literal_path.size()), literal_path, sensitivity));
-      return matched && (!strict_url_path || valid_input_segments(path));
+      return literal_path == "/" || equal_string(path, literal_path, sensitivity) ||
+             (path.size() > literal_path.size() && path[literal_path.size()] == '/' &&
+              equal_string(path.substr(0, literal_path.size()), literal_path, sensitivity));
     }
     if (!literal_prefix.empty() && (path.size() < literal_prefix.size() ||
                                     !equal_string(path.substr(0, literal_prefix.size()), literal_prefix, sensitivity)))
       return false;
+    return std::nullopt;
+  }
+
+  bool match(std::string_view path, std::array<std::string_view, maximum_parameters>& captures) const
+  {
+    if (auto result = check_literals(path)) return *result;
     if (path == "/") return segments.empty();
 
     std::array<std::string_view, maximum_segments> input;
@@ -579,11 +589,10 @@ struct fast_pattern {
       if (input_size == input.size()) return false;
       const auto slash = remaining.find('/');
       const auto segment = remaining.substr(0, slash);
-      if (strict_url_path && segment.empty()) return false;
       input[input_size++] = segment;
       remaining = slash == std::string_view::npos ? std::string_view{} : remaining.substr(slash + 1);
     }
-    return match_from(input, input_size, 0, 0, captures);
+    return match_from(input.data(), input_size, 0, 0, captures);
   }
 };
 
@@ -639,94 +648,6 @@ inline bool parse_bounded_decimal(std::string_view expression, std::size_t& mini
   return minimum <= maximum;
 }
 
-inline std::string make_noncapturing(std::string_view expression)
-{
-  std::string result;
-  result.reserve(expression.size());
-  bool escaped = false;
-  bool character_class = false;
-  for (std::size_t i = 0; i < expression.size(); ++i) {
-    const char ch = expression[i];
-    if (escaped) {
-      result.push_back(ch);
-      escaped = false;
-      continue;
-    }
-    if (ch == '\\') {
-      result.push_back(ch);
-      escaped = true;
-      continue;
-    }
-    if (ch == '[') character_class = true;
-    if (ch == ']' && character_class) character_class = false;
-    if (ch == '(' && !character_class) {
-      if (expression.substr(i, 4) == "(?P<") {
-        const auto name_end = expression.find('>', i + 4);
-        if (name_end == std::string_view::npos) {
-          result.push_back(ch);
-        } else {
-          result += "(?:";
-          i = name_end;
-        }
-        continue;
-      }
-      if (expression.substr(i, 3) == "(?<" && i + 3 < expression.size() && expression[i + 3] != '=' &&
-          expression[i + 3] != '!') {
-        const auto name_end = expression.find('>', i + 3);
-        if (name_end == std::string_view::npos) {
-          result.push_back(ch);
-        } else {
-          result += "(?:";
-          i = name_end;
-        }
-        continue;
-      }
-      if (i + 1 == expression.size() || expression[i + 1] != '?') {
-        result += "(?:";
-        continue;
-      }
-    }
-    result.push_back(ch);
-  }
-  return result;
-}
-
-inline std::string constraint_expression(const fast_constraint& constraint)
-{
-  if (constraint.kind == fast_constraint_kind::none) return ".+?";
-  if (constraint.kind == fast_constraint_kind::uuid)
-    return "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-  return make_noncapturing(constraint.expression_source);
-}
-
-inline void compile_segment_expression(fast_segment& segment, case_sensitivity sensitivity)
-{
-  const auto parameter_count =
-      std::count_if(segment.components.begin(), segment.components.end(), [](const fast_component& component) {
-        return component.type == fast_component::kind::parameter;
-      });
-  if (parameter_count < 2) return;
-
-  std::string expression;
-  for (std::size_t i = 0; i < segment.components.size(); ++i) {
-    const auto& component = segment.components[i];
-    if (component.type == fast_component::kind::literal) {
-      expression += re2::RE2::QuoteMeta(component.value);
-      continue;
-    }
-    expression.push_back('(');
-    expression += constraint_expression(component.constraint);
-    expression.push_back(')');
-    segment.capture_component_indices.push_back(i);
-    segment.capture_key_indices.push_back(component.key_index);
-  }
-
-  auto compiled = std::make_unique<regular_expression>(std::move(expression), sensitivity, false);
-  if (compiled->capture_count() != static_cast<int>(segment.capture_key_indices.size()))
-    throw std::invalid_argument{"capturing groups are not supported inside path parameter constraints"};
-  segment.expression = std::move(compiled);
-}
-
 inline bool valid_url_parameter_name_character(unsigned char ch)
 {
   return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
@@ -736,6 +657,7 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
                                                         std::vector<std::string>& keys)
 {
   const bool strict = options.syntax == pattern_syntax::url_path;
+  if (strict && source.find("//") != std::string_view::npos) throw std::invalid_argument{"empty path segment"};
   if (!source.empty() && source.front() != '/') return std::nullopt;
   auto encoded = strict ? std::string{source} : percent_encode(source);
   const auto expanded = expand_optional_segments(encoded, strict);
@@ -747,7 +669,6 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
   result.trailing_slash = options.trailing_slash;
   result.constraint_segment_limit = options.constraint_segment_limit;
   result.pattern_has_trailing_slash = source.size() > 1 && source.back() == '/';
-  result.strict_url_path = strict;
   std::unordered_set<std::string> parameter_names;
   std::string_view remaining{*expanded};
   if (!remaining.empty()) remaining.remove_prefix(1);
@@ -813,6 +734,7 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
         const auto start = position++;
         while (position < raw_segment.size() && (raw_segment[position] != ':' || position + 1 == raw_segment.size() ||
                                                  !valid_name_character(raw_segment[position + 1]))) {
+          if (strict && raw_segment[position] == ':') throw std::invalid_argument{"invalid path parameter name"};
           if (strict && (raw_segment[position] == '*' || raw_segment[position] == '?' || raw_segment[position] == '{' ||
                          raw_segment[position] == '}'))
             throw std::invalid_argument{"reserved character in path literal"};
@@ -846,7 +768,6 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
         if (close == std::string_view::npos) throw std::invalid_argument{"unterminated path parameter constraint"};
         const auto expression = raw_segment.substr(position + 1, close - position - 1);
         if (expression.empty()) throw std::invalid_argument{"empty path parameter constraint"};
-        parameter.constraint.expression_source = std::string{expression};
         if (expression == "[0-9]+" || expression == "\\d+") {
           parameter.constraint.kind = fast_constraint_kind::decimal;
         } else if (parse_bounded_decimal(expression, parameter.constraint.minimum_size,
@@ -873,7 +794,23 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
       if (strict) throw std::invalid_argument{"only a complete path parameter segment may be optional"};
       return std::nullopt;
     }
-    compile_segment_expression(segment, options.sensitivity);
+    segment.memoize_splits =
+        std::count_if(segment.components.begin(), segment.components.end(),
+                      [](const auto& component) { return component.type == fast_component::kind::parameter; }) > 2;
+    if (segment.memoize_splits && options.sensitivity == case_sensitivity::case_sensitive &&
+        std::all_of(segment.components.begin(), segment.components.end(),
+                    [](const auto& c) { return c.constraint.kind == fast_constraint_kind::none; })) {
+      std::string expression;
+      for (const auto& component : segment.components) {
+        if (component.type == fast_component::kind::literal) expression += re2::RE2::QuoteMeta(component.value);
+        else {
+          expression += "(.+?)";
+          segment.capture_keys.push_back(component.key_index);
+        }
+      }
+      segment.literal_delimiters =
+          std::make_unique<regular_expression>(std::move(expression), options.sensitivity, false, true);
+    }
     result.segments.push_back(std::move(segment));
   }
 
@@ -901,7 +838,6 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
   } else if (literal_segment_count != 0 && !result.segments[literal_segment_count].optional) {
     result.literal_prefix.push_back('/');
   }
-  result.parameter_count = keys.size();
   return result;
 }
 
@@ -928,9 +864,35 @@ public:
 
     // Relative and Windows-style patterns use the compatibility RE2 engine.
     m_keys.clear();
-    auto expression = make_pattern(m_source, m_keys);
+    std::string group_prefix = "pathParam";
+    while (m_source.find(group_prefix) != std::string::npos)
+      group_prefix += '_';
+    auto expression = make_pattern(m_source, m_keys, group_prefix);
     if (m_keys.size() > matcher::view_result::capacity) throw std::invalid_argument{"too many path parameters"};
     m_regex = std::make_unique<regular_expression>(std::move(expression), m_options.sensitivity, false);
+    for (std::size_t i = 0; i < m_keys.size(); ++i)
+      m_group_indices.push_back(static_cast<std::size_t>(m_regex->named_group(group_prefix + std::to_string(i + 1))));
+  }
+
+  bool match(const url_path_view& path, matcher::parameters& output) const
+  {
+    if (m_options.syntax != pattern_syntax::url_path) throw std::invalid_argument{"prepared paths require URL syntax"};
+    output.m_size = 0;
+    output.m_matched = false;
+    if (!path.valid()) return false;
+    auto source = path.source();
+    const auto& pattern = *m_fast_pattern;
+    if (auto result = pattern.check_literals(source)) {
+      output.m_matched = *result;
+      return *result;
+    }
+    std::array<std::string_view, fast_pattern::maximum_parameters> captures{};
+    output.m_matched = pattern.match_from(path.data(), path.size(), 0, 0, captures);
+    if (output.m_matched) {
+      for (std::size_t i = 0; i < m_keys.size(); ++i)
+        if (!captures[i].empty()) output.m_values[output.m_size++] = {m_keys[i], captures[i]};
+    }
+    return output.m_matched;
   }
 
   [[nodiscard]] bool match(std::string_view path, matcher::view_result& output) const
@@ -938,8 +900,9 @@ public:
     output.m_matched = false;
     output.m_size = 0;
 
+    if (m_options.syntax == pattern_syntax::url_path) return match(url_path_view{path}, output);
     std::string_view encoded_path = path;
-    if (m_options.syntax == pattern_syntax::compatible && needs_percent_encoding(path)) {
+    if (needs_percent_encoding(path)) {
       output.m_encoded_path = percent_encode(path);
       encoded_path = output.m_encoded_path;
     } else {
@@ -952,18 +915,21 @@ public:
       if (!output.m_matched) return false;
       output.m_size = 0;
       for (std::size_t i = 0; i < m_keys.size(); ++i) {
-        if (m_options.syntax == pattern_syntax::url_path && captures[i].empty()) continue;
         output.m_values[output.m_size++] = {m_keys[i], captures[i]};
       }
       return true;
     }
 
-    std::array<re2::StringPiece, fast_pattern::maximum_parameters + 1> captures{};
-    output.m_matched = m_regex->match(encoded_path, captures.data(), static_cast<int>(m_keys.size() + 1));
+    std::array<re2::StringPiece, fast_pattern::maximum_parameters + 1> local{};
+    const auto count = m_group_indices.empty() ? 1 : m_group_indices.back() + 1;
+    std::vector<re2::StringPiece> extra;
+    if (count > local.size()) extra.resize(count);
+    auto* captures = extra.empty() ? local.data() : extra.data();
+    output.m_matched = m_regex->match(encoded_path, captures, static_cast<int>(count));
     if (!output.m_matched) return false;
     output.m_size = m_keys.size();
     for (std::size_t i = 0; i < m_keys.size(); ++i) {
-      const auto& captured = captures[i + 1];
+      const auto& captured = captures[m_group_indices[i]];
       output.m_values[i] = {m_keys[i], captured.data() == nullptr ? std::string_view{}
                                                                   : std::string_view{captured.data(), captured.size()}};
     }
@@ -989,6 +955,7 @@ private:
   matcher_options m_options;
   std::string m_source;
   std::vector<std::string> m_keys;
+  std::vector<std::size_t> m_group_indices;
   std::optional<fast_pattern> m_fast_pattern;
   std::unique_ptr<const regular_expression> m_regex;
 };
@@ -1003,6 +970,11 @@ std::shared_ptr<const compiled_pattern> compile_pattern(std::string_view source,
 }
 
 bool match_pattern(const compiled_pattern& pattern, std::string_view path, matcher::view_result& output)
+{
+  return pattern.match(path, output);
+}
+
+bool match_pattern(const compiled_pattern& pattern, const url_path_view& path, matcher::parameters& output)
 {
   return pattern.match(path, output);
 }

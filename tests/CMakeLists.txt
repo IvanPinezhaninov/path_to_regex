@@ -32,6 +32,7 @@ function(path_to_regex_add_test target)
   gtest_discover_tests(${target} DISCOVERY_MODE PRE_TEST)
 endfunction()
 
+add_subdirectory(allocation)
 add_subdirectory(matcher)
 add_subdirectory(property)
 add_subdirectory(url_routes)

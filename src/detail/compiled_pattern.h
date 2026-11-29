@@ -30,10 +30,12 @@ class compiled_pattern;
 
 [[nodiscard]] std::string percent_decode(std::string_view value);
 
-[[nodiscard]] std::shared_ptr<const compiled_pattern> compile_pattern(std::string_view source,
-                                                                      matcher_options options);
+[[nodiscard]] std::shared_ptr<const compiled_pattern> compile_pattern(std::string_view source, matcher_options options);
 
 [[nodiscard]] bool match_pattern(const compiled_pattern& pattern, std::string_view path, matcher::view_result& output);
+
+[[nodiscard]] bool match_pattern(const compiled_pattern& pattern, const url_path_view& path,
+                                 matcher::parameters& output);
 
 [[nodiscard]] const std::string& pattern_source(const compiled_pattern& pattern) noexcept;
 

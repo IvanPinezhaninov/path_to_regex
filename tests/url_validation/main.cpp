@@ -36,6 +36,9 @@ TEST(UrlValidationTest, RejectsMalformedPatterns)
 {
   const std::vector<std::string_view> patterns{
       "/a//b",
+      "/prefix:",
+      "/x//",
+      "//",
       "/a/*rest/b",
       "/:id/:id",
       "/:id/*id",
