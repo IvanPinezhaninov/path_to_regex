@@ -23,7 +23,7 @@ endif()
 include(FetchContent)
 
 set(ABSL_BUILD_TESTING OFF CACHE BOOL "Disable Abseil tests" FORCE)
-set(ABSL_ENABLE_INSTALL OFF CACHE BOOL "Disable bundled Abseil installation" FORCE)
+set(ABSL_ENABLE_INSTALL ${PATH_TO_REGEX_INSTALL} CACHE BOOL "Configure bundled Abseil installation" FORCE)
 set(ABSL_PROPAGATE_CXX_STD ON CACHE BOOL "Use the parent C++ standard" FORCE)
 
 FetchContent_Declare(
@@ -31,7 +31,7 @@ FetchContent_Declare(
   URL https://github.com/abseil/abseil-cpp/archive/refs/tags/${PATH_TO_REGEX_BUNDLED_ABSEIL_VERSION}.tar.gz
   URL_HASH SHA256=1692f77d1739bacf3f94337188b78583cf09bab7e420d2dc6c5605a4f86785a1
   DOWNLOAD_EXTRACT_TIMESTAMP ON
-  EXCLUDE_FROM_ALL
+  ${path_to_regex_exclude}
   SYSTEM
 )
 FetchContent_MakeAvailable(path_to_regex_abseil)

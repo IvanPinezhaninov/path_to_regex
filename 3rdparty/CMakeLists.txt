@@ -15,9 +15,12 @@
 #
 #============================================================================
 
-if(PATH_TO_REGEX_USE_BUNDLED_RE2)
+if(PATH_TO_REGEX_USE_BUNDLED_RE2 AND NOT TARGET re2::re2)
   # Keep implementation dependencies inside a shared path_to_regex library and
   # make bundled static archives suitable for linking into it.
+  if(NOT PATH_TO_REGEX_INSTALL)
+    set(path_to_regex_exclude EXCLUDE_FROM_ALL)
+  endif()
   set(BUILD_SHARED_LIBS OFF)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()

@@ -40,6 +40,10 @@ include(GNUInstallDirs)
 
 list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
+if(PROJECT_IS_TOP_LEVEL AND WIN32 AND NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+
 if(PROJECT_IS_TOP_LEVEL)
   option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
 endif()
@@ -59,10 +63,6 @@ if(NOT PATH_TO_REGEX_USE_BUNDLED_RE2)
   set(path_to_regex_install_default ON)
 endif()
 option(PATH_TO_REGEX_INSTALL "Generate installable CMake package files" ${path_to_regex_install_default})
-
-if(PATH_TO_REGEX_INSTALL AND PATH_TO_REGEX_USE_BUNDLED_RE2)
-  message(FATAL_ERROR "Installable packages require PATH_TO_REGEX_USE_BUNDLED_RE2=OFF")
-endif()
 
 # Bundled Abseil checks the language mode during configuration.
 if(PATH_TO_REGEX_USE_BUNDLED_RE2 AND NOT TARGET re2::re2
@@ -91,6 +91,7 @@ set(path_to_regex_private_files
   cmake/path_to_regexConfig.cmake.in
   tests/package/CMakeLists.txt
   tests/package/main.cpp
+  tests/parent/CMakeLists.txt
   CMakeLists.txt
   CMakePresets.json
   LICENSE
@@ -118,7 +119,7 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 
-target_link_libraries(${PROJECT_NAME} PRIVATE re2::re2)
+target_link_libraries(${PROJECT_NAME} PRIVATE $<BUILD_LOCAL_INTERFACE:re2::re2> $<INSTALL_INTERFACE:re2::re2>)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
   CXX_EXTENSIONS OFF

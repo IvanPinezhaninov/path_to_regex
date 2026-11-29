@@ -5,9 +5,9 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/IvanPinezhaninov/path_to_regex/build-and-test.yml?label=Build)](https://github.com/IvanPinezhaninov/path_to_regex/actions/workflows/build-and-test.yml)
 [![Coverage](https://img.shields.io/codecov/c/github/IvanPinezhaninov/path_to_regex)](https://codecov.io/gh/IvanPinezhaninov/path_to_regex)
 
-Path-to-Regex is a small C++17 library for compiling path patterns into fast,
-reusable matchers and extracting named parameters. Constraints use RE2, so
-matching does not suffer from catastrophic regular-expression backtracking.
+A C++17 library for matching paths and extracting named parameters. Compile a
+pattern once and reuse the matcher for subsequent paths. Parameter constraints
+are handled by RE2 to avoid catastrophic regex backtracking.
 
 ## Usage
 
@@ -26,12 +26,22 @@ int main()
 }
 ```
 
-Patterns support named parameters (`:id`), RE2 constraints (`:id(\d+)`),
-wildcards (`*path`), optional parts (`{/:id}`), and optional parameters
-(`:id?`). The `uuid` constraint matches hexadecimal UUIDs in the standard
-8-4-4-4-12 format.
+The example above prints `42`.
 
-HTTP routers should select the stricter URL syntax:
+Supported pattern syntax:
+
+- `:id` - named parameter
+- `:id(\d+)` - parameter with an RE2 constraint
+- `*path` - wildcard
+- `{/:id}` - optional part of a pattern
+- `:id?` - optional parameter
+
+There is also a `uuid` constraint for hexadecimal UUIDs in the 8-4-4-4-12 format.
+
+### URL paths
+
+For HTTP routing, use the stricter `url_path` syntax. This example matches
+a path prefix:
 
 ```cpp
 path_to_regex::matcher_options options;
@@ -41,12 +51,22 @@ options.mode = path_to_regex::match_mode::prefix;
 const auto route = path_to_regex::match("/api/:tenant", options);
 ```
 
-URL matching is case-sensitive and ignores one trailing slash by default.
-`matcher::view_result` provides reusable non-owning captures for hot paths;
-its views are invalidated when the result is reused and must not outlive the
-matcher, result, or matched path.
+By default, URL matching is case-sensitive and ignores a single trailing slash.
+Required parameters cannot be empty. When a segment contains multiple pattern
+parts, the matcher tries splits from left to right and uses the first one that
+satisfies all parameter constraints.
+
+If you need to match the same encoded URL path against several patterns, use
+`url_path_view` to avoid splitting the path repeatedly. You can copy the
+corresponding `matcher::parameters` while the path and matcher are still alive.
+
+For hot paths, use `matcher::view_result` to reuse the result and get captures
+as non-owning views. Reusing the result invalidates the previous views. Do not
+keep these views after the matcher, result, or matched path is destroyed.
 
 ## Build
+
+To build the library and run the tests:
 
 ```sh
 cmake -S . -B build -DPATH_TO_REGEX_BUILD_TESTS=ON
@@ -54,22 +74,29 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-CMake downloads pinned RE2, Abseil, and GoogleTest releases when needed. Set
-`PATH_TO_REGEX_USE_BUNDLED_RE2=OFF` to use an installed RE2 and
-`BUILD_SHARED_LIBS=ON` to build a shared library.
+CMake downloads specific versions of RE2, Abseil and GoogleTest as needed.
 
-Whether installed or added to a parent build, link the same target:
+Build options:
+
+- `PATH_TO_REGEX_USE_BUNDLED_RE2=OFF` - use an installed RE2
+- `BUILD_SHARED_LIBS=ON` - build a shared library
+- `PATH_TO_REGEX_INSTALL=ON` - enable package installation
+
+If the parent project already defines `re2::re2`, CMake uses that target
+in preference to the bundled or system RE2.
+
+### Linking
+
+The CMake target is the same whether you install the library or add it to
+your project directly:
 
 ```cmake
 target_link_libraries(MyApplication PRIVATE path_to_regex::path_to_regex)
 ```
 
-Installable package builds require `PATH_TO_REGEX_INSTALL=ON` and
-`PATH_TO_REGEX_USE_BUNDLED_RE2=OFF`.
-
 ## License
 
-Path-to-Regex is distributed under the [MIT License](LICENSE).
+[MIT](LICENSE)
 
 ## Author
 

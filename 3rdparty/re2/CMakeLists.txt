@@ -21,7 +21,7 @@ if(TARGET re2::re2)
 endif()
 
 if(NOT PATH_TO_REGEX_USE_BUNDLED_RE2)
-  find_package(RE2 REQUIRED)
+  find_package(RE2 REQUIRED GLOBAL)
   message(STATUS "Using system RE2")
   return()
 endif()
@@ -31,7 +31,7 @@ include(FetchContent)
 set(RE2_BUILD_TESTING OFF CACHE BOOL "Disable RE2 tests and benchmarks" FORCE)
 set(RE2_TEST OFF CACHE BOOL "Disable RE2 tests" FORCE)
 set(RE2_BENCHMARK OFF CACHE BOOL "Disable RE2 benchmarks" FORCE)
-set(RE2_INSTALL OFF CACHE BOOL "Disable bundled RE2 installation" FORCE)
+set(RE2_INSTALL ${PATH_TO_REGEX_INSTALL} CACHE BOOL "Configure bundled RE2 installation" FORCE)
 set(RE2_USE_ICU OFF CACHE BOOL "Disable RE2 ICU integration" FORCE)
 
 FetchContent_Declare(
@@ -39,7 +39,7 @@ FetchContent_Declare(
   URL https://github.com/google/re2/archive/refs/tags/${PATH_TO_REGEX_BUNDLED_RE2_VERSION}.tar.gz
   URL_HASH SHA256=87f6029d2f6de8aa023654240a03ada90e876ce9a4676e258dd01ea4c26ffd67
   DOWNLOAD_EXTRACT_TIMESTAMP ON
-  EXCLUDE_FROM_ALL
+  ${path_to_regex_exclude}
   SYSTEM
 )
 FetchContent_MakeAvailable(path_to_regex_re2)

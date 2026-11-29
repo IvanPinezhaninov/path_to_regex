@@ -84,6 +84,12 @@ jobs:
           cmake --build consumer-build --parallel
           ctest --test-dir consumer-build --output-on-failure
 
+      - name: Build with a parent-provided RE2
+        run: |
+          cmake -S tests/parent -B parent-build -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+          cmake --build parent-build --parallel
+          ctest --test-dir parent-build --output-on-failure
+
   sanitizers:
     name: Linux Clang ASAN+UBSAN
     runs-on: ubuntu-24.04

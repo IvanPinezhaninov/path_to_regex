@@ -21,7 +21,10 @@
 
 int main()
 {
-  const auto matcher = path_to_regex::match("/packages/:name");
-  const auto result = matcher("/packages/path_to_regex");
-  return result.matched && result.params.at("name") == "path_to_regex" ? EXIT_SUCCESS : EXIT_FAILURE;
+  path_to_regex::matcher_options options;
+  options.syntax = path_to_regex::pattern_syntax::url_path;
+  const auto matcher = path_to_regex::match("/packages/:name", options);
+  const path_to_regex::url_path_view path{"/packages/path_to_regex"};
+  path_to_regex::matcher::parameters result;
+  return matcher.match(path, result) && result.find("name") == "path_to_regex" ? EXIT_SUCCESS : EXIT_FAILURE;
 }
