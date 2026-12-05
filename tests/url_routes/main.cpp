@@ -19,6 +19,7 @@
 #include <path_to_regex/path_to_regex.h>
 #include <re2/re2.h>
 
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -77,6 +78,36 @@ TEST(UrlRouteTest, SupportsPrefixMatching)
   const auto result = dynamic("/api/acme/users/42");
   ASSERT_TRUE(result.matched);
   EXPECT_EQ(result.params.at("tenant"), "acme");
+}
+
+TEST(UrlRouteTest, StrictPrefixChecksTheSlashOnlyAtTheEndOfTheMatchedPath)
+{
+  auto options = url_options();
+  options.mode = path_to_regex::match_mode::prefix;
+  options.trailing_slash = path_to_regex::trailing_slash_policy::strict;
+
+  for (const auto pattern : {"/api", "/:tenant"}) {
+    SCOPED_TRACE(pattern);
+    const auto bare = path_to_regex::match(pattern, options);
+    const auto slash = path_to_regex::match(std::string{pattern} + "/", options);
+    EXPECT_TRUE(bare("/api").matched);
+    EXPECT_FALSE(bare("/api/").matched);
+    EXPECT_FALSE(slash("/api").matched);
+    EXPECT_TRUE(slash("/api/").matched);
+    for (const auto child : {"/api/items", "/api/items/"}) {
+      EXPECT_TRUE(bare(child).matched);
+      EXPECT_TRUE(slash(child).matched);
+    }
+  }
+
+  EXPECT_TRUE(path_to_regex::match("/", options)("/api/").matched);
+  const auto wildcard = path_to_regex::match("/api/*rest", options);
+  EXPECT_TRUE(wildcard("/api/a/b").matched);
+  EXPECT_FALSE(wildcard("/api/a/b/").matched);
+  const auto optional = path_to_regex::match("/api{/:item}", options);
+  const auto child = optional("/api/a/b/");
+  ASSERT_TRUE(child.matched);
+  EXPECT_EQ(child.params.at("item"), "a");
 }
 
 TEST(UrlRouteTest, AppliesTrailingSlashPolicies)

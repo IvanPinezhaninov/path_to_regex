@@ -521,12 +521,14 @@ struct fast_pattern {
   }
 
   bool match_from(const std::string_view* input, std::size_t input_size, std::size_t pattern_index,
-                  std::size_t input_index, std::array<std::string_view, maximum_parameters>& captures) const
+                  std::size_t input_index, bool ending_matches,
+                  std::array<std::string_view, maximum_parameters>& captures) const
   {
-    if (pattern_index == segments.size()) return mode == match_mode::prefix || input_index == input_size;
+    if (pattern_index == segments.size())
+      return input_index == input_size ? ending_matches : mode == match_mode::prefix;
     const auto& segment = segments[pattern_index];
     if (segment.wildcard) {
-      if (input_index == input_size) return false;
+      if (input_index == input_size || !ending_matches) return false;
       const auto* first = input[input_index].data();
       const auto& last_segment = input[input_size - 1];
       const auto* last = last_segment.data() + last_segment.size();
@@ -535,28 +537,32 @@ struct fast_pattern {
     }
 
     if (input_index < input_size && match_segment(segment, input[input_index], captures) &&
-        match_from(input, input_size, pattern_index + 1, input_index + 1, captures))
+        match_from(input, input_size, pattern_index + 1, input_index + 1, ending_matches, captures))
       return true;
     clear_captures(segment, captures);
-    if (segment.optional && match_from(input, input_size, pattern_index + 1, input_index, captures)) return true;
+    if (segment.optional && match_from(input, input_size, pattern_index + 1, input_index, ending_matches, captures))
+      return true;
     clear_captures(segment, captures);
     return false;
   }
 
+  bool consume_trailing_slash(std::string_view& path) const
+  {
+    const bool has_slash = path.size() > 1 && path.back() == '/';
+    if (has_slash) path.remove_suffix(1);
+    return trailing_slash == trailing_slash_policy::ignore || has_slash == pattern_has_trailing_slash;
+  }
+
   // A definitive literal match or rejection avoids walking the parsed segments.
-  std::optional<bool> check_literals(std::string_view& path) const
+  std::optional<bool> check_literals(std::string_view path, bool ending_matches) const
   {
     if (path.empty()) return segments.empty();
-    if (path.front() != '/') return false;
-    const bool has_trailing_slash = path.size() > 1 && path.back() == '/';
-    if (trailing_slash == trailing_slash_policy::strict && has_trailing_slash != pattern_has_trailing_slash)
-      return false;
-    if (has_trailing_slash) path.remove_suffix(1);
+    if (path.front() != '/' || (mode == match_mode::exact && !ending_matches)) return false;
     if (literal_only) {
-      if (mode == match_mode::exact) return equal_string(path, literal_path, sensitivity);
-      return literal_path == "/" || equal_string(path, literal_path, sensitivity) ||
-             (path.size() > literal_path.size() && path[literal_path.size()] == '/' &&
-              equal_string(path.substr(0, literal_path.size()), literal_path, sensitivity));
+      if (path.size() == literal_path.size()) return ending_matches && equal_string(path, literal_path, sensitivity);
+      return mode == match_mode::prefix && path.size() > literal_path.size() &&
+             (literal_path == "/" || (path[literal_path.size()] == '/' &&
+                                      equal_string(path.substr(0, literal_path.size()), literal_path, sensitivity)));
     }
     if (!literal_prefix.empty() && (path.size() < literal_prefix.size() ||
                                     !equal_string(path.substr(0, literal_prefix.size()), literal_prefix, sensitivity)))
@@ -566,7 +572,8 @@ struct fast_pattern {
 
   bool match(std::string_view path, std::array<std::string_view, maximum_parameters>& captures) const
   {
-    if (auto result = check_literals(path)) return *result;
+    const bool ending_matches = consume_trailing_slash(path);
+    if (auto result = check_literals(path, ending_matches)) return *result;
     if (path == "/") return segments.empty();
 
     std::array<std::string_view, maximum_segments> input;
@@ -579,7 +586,7 @@ struct fast_pattern {
       input[input_size++] = segment;
       remaining = slash == std::string_view::npos ? std::string_view{} : remaining.substr(slash + 1);
     }
-    return match_from(input.data(), input_size, 0, 0, captures);
+    return match_from(input.data(), input_size, 0, 0, ending_matches, captures);
   }
 };
 
@@ -871,12 +878,13 @@ public:
     if (!path.valid()) return false;
     auto source = path.source();
     const auto& pattern = *m_fast_pattern;
-    if (auto result = pattern.check_literals(source)) {
+    const bool ending_matches = pattern.consume_trailing_slash(source);
+    if (auto result = pattern.check_literals(source, ending_matches)) {
       output.m_matched = *result;
       return *result;
     }
     std::array<std::string_view, fast_pattern::maximum_parameters> captures{};
-    output.m_matched = pattern.match_from(path.data(), path.size(), 0, 0, captures);
+    output.m_matched = pattern.match_from(path.data(), path.size(), 0, 0, ending_matches, captures);
     if (output.m_matched) {
       for (std::size_t i = 0; i < m_keys.size(); ++i)
         if (!captures[i].empty()) output.m_values[output.m_size++] = {m_keys[i], captures[i]};

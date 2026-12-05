@@ -35,7 +35,7 @@ enum class case_sensitivity { case_sensitive, case_insensitive };
 /** Controls whether the pattern must consume the complete path. */
 enum class match_mode { exact, prefix };
 
-/** Controls whether one terminal slash is significant. */
+/** Controls the terminal slash when a match consumes the entire path. */
 enum class trailing_slash_policy { strict, ignore };
 
 /** Selects the permissive compatibility grammar or strict URL route grammar. */
