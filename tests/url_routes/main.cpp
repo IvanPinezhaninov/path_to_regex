@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 #include <path_to_regex/path_to_regex.h>
+#include <re2/re2.h>
 
 #include <string_view>
 #include <utility>
@@ -180,6 +181,46 @@ TEST(UrlRouteTest, ReconsidersEarlierDelimitersForConstrainedSegments)
   EXPECT_EQ(params.find("right"), "c");
 }
 
+TEST(UrlRouteTest, NumericBoundsAgreeWithRe2)
+{
+  for (const auto expression : {"[0-9]{2}", "[0-9]{02}", "\\d{1,02}", "[0-9]{1,1000}", "[0-9]{1001}", "[0-9]{2,1}"}) {
+    SCOPED_TRACE(expression);
+    re2::RE2::Options options;
+    options.set_log_errors(false);
+    const re2::RE2 reference{expression, options};
+    const auto pattern = std::string{"/:id("} + expression + ")";
+    if (!reference.ok()) {
+      EXPECT_THROW((void)path_to_regex::match(pattern, url_options()), std::invalid_argument);
+      continue;
+    }
+    const auto route = path_to_regex::match(pattern, url_options());
+    for (const auto value : {"4", "42", "4{02}", "abc"})
+      EXPECT_EQ(route(std::string{"/"} + value).matched, re2::RE2::FullMatch(value, reference));
+  }
+}
+
+TEST(UrlRouteTest, EnforcesSegmentAndCaptureCapacities)
+{
+  std::string pattern, path;
+  for (std::size_t i = 0; i < path_to_regex::url_path_view::capacity; ++i) {
+    pattern += i < path_to_regex::matcher::parameters::capacity ? "/:p" + std::to_string(i) : "/x";
+    path += "/x";
+  }
+  const auto route = path_to_regex::match(pattern, url_options());
+  path_to_regex::matcher::parameters output;
+  ASSERT_TRUE(route.match(path_to_regex::url_path_view{path}, output));
+  EXPECT_EQ(output.size(), path_to_regex::matcher::parameters::capacity);
+  for (std::size_t i = 0; i < route.indexable_segment_count(); ++i)
+    if (const auto literal = route.indexable_literal(i)) EXPECT_EQ(*literal, "x");
+  EXPECT_THROW((void)path_to_regex::match(pattern + "/x", url_options()), std::invalid_argument);
+  EXPECT_THROW((void)path_to_regex::match("/:extra" + pattern.substr(0, pattern.rfind('/')), url_options()),
+               std::invalid_argument);
+  EXPECT_FALSE(route.match(path_to_regex::url_path_view{path + "/x"}, output));
+  EXPECT_FALSE(output.matched());
+  EXPECT_TRUE(output.empty());
+  EXPECT_THROW((void)output.at("p0"), std::out_of_range);
+}
+
 class UrlRouteCases : public testing::TestWithParam<RouteCase> {};
 TEST_P(UrlRouteCases, Matches)
 {
@@ -190,6 +231,9 @@ INSTANTIATE_TEST_SUITE_P(
     Routes, UrlRouteCases,
     testing::ValuesIn(std::vector<RouteCase>{
         {"", "/", true, {}},
+        {"/users/:id([^/]+)", "/users/42", true, {{"id", "42"}}},
+        {"/users{/:id([^//]+)}", "/users", true, {}},
+        {"/users{/:id([^//]+)}", "/users/42", true, {{"id", "42"}}},
         {"foo/bar", "/foo/bar", true, {}},
         {"/foo", "/foo/", true, {}},
         {"/foo", "/FOO", false, {}},

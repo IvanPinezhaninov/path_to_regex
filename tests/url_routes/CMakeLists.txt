@@ -23,3 +23,5 @@ set(path_to_regex_url_route_test_files
 path_to_regex_add_test(path_to_regex_url_route_tests
   ${path_to_regex_url_route_test_files}
 )
+
+target_link_libraries(path_to_regex_url_route_tests PRIVATE re2::re2)

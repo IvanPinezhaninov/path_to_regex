@@ -50,6 +50,8 @@ TEST(UrlValidationTest, RejectsMalformedPatterns)
       "/{/:value}",
       "/file{.:ext}",
       "/foo?",
+      "/files{/*rest}",
+      "/files{/:name}tail",
       "/foo*bar",
       "/:first:second",
       "/file.:ext?",

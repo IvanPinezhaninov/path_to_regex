@@ -283,37 +283,29 @@ inline std::size_t constraint_end(std::string_view value, std::size_t open)
 
 inline std::size_t optional_group_end(std::string_view pattern, std::size_t open)
 {
-  std::size_t constraint_depth = 0;
-  bool escaped = false;
-  bool character_class = false;
   for (std::size_t i = open + 1; i < pattern.size(); ++i) {
-    const char ch = pattern[i];
-    if (escaped) {
-      escaped = false;
-      continue;
+    if (pattern[i] == '}') return i;
+    if (pattern[i] == '{') return std::string_view::npos;
+    if (pattern[i] == '(') {
+      i = constraint_end(pattern, i);
+      if (i == std::string_view::npos) return i;
     }
-    if (constraint_depth != 0 && ch == '\\') {
-      escaped = true;
-      continue;
-    }
-    if (constraint_depth != 0 && ch == '[') {
-      character_class = true;
-      continue;
-    }
-    if (constraint_depth != 0 && ch == ']' && character_class) {
-      character_class = false;
-      continue;
-    }
-    if (character_class) continue;
-    if (ch == '(') {
-      ++constraint_depth;
-    } else if (ch == ')' && constraint_depth != 0) {
-      --constraint_depth;
-    } else if (constraint_depth == 0 && ch == '}') {
-      return i;
-    } else if (constraint_depth == 0 && ch == '{') {
-      return std::string_view::npos;
-    }
+  }
+  return std::string_view::npos;
+}
+
+// A slash inside a parameter constraint belongs to the expression.
+inline std::size_t segment_end(std::string_view text)
+{
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '/') return i;
+    if (text[i] != ':') continue;
+    auto end = i + 1;
+    while (end < text.size() && valid_parameter_name_character(static_cast<unsigned char>(text[end])))
+      ++end;
+    if (end == i + 1 || end == text.size() || text[end] != '(') continue;
+    i = constraint_end(text, end);
+    if (i == std::string_view::npos) return i;
   }
   return std::string_view::npos;
 }
@@ -323,29 +315,21 @@ inline std::optional<std::string> expand_optional_segments(std::string_view patt
   constexpr char optional_marker = '\x1f';
   std::string result;
   result.reserve(pattern.size());
-  std::size_t constraint_depth = 0;
-  bool escaped = false;
-  bool character_class = false;
 
   for (std::size_t i = 0; i < pattern.size(); ++i) {
     const char ch = pattern[i];
-    if (escaped) {
-      result.push_back(ch);
-      escaped = false;
+    if (ch == '(') {
+      const auto end = constraint_end(pattern, i);
+      if (end == std::string_view::npos) {
+        result.append(pattern.substr(i));
+        break;
+      }
+      result.append(pattern.substr(i, end - i + 1));
+      i = end;
       continue;
     }
-    if (constraint_depth != 0 && ch == '\\') {
-      result.push_back(ch);
-      escaped = true;
-      continue;
-    }
-    if (constraint_depth != 0 && ch == '[') character_class = true;
-    if (constraint_depth != 0 && ch == ']' && character_class) character_class = false;
-    if (!character_class && ch == '(') ++constraint_depth;
-    if (!character_class && ch == ')' && constraint_depth != 0) --constraint_depth;
-    if (constraint_depth != 0 || ch != '{') {
-      if (strict && constraint_depth == 0 && ch == '}')
-        throw std::invalid_argument{"unmatched path optional-group terminator"};
+    if (ch != '{') {
+      if (strict && ch == '}') throw std::invalid_argument{"unmatched path optional-group terminator"};
       result.push_back(ch);
       continue;
     }
@@ -356,12 +340,15 @@ inline std::optional<std::string> expand_optional_segments(std::string_view patt
       return std::nullopt;
     }
     const auto group = pattern.substr(i + 1, close - i - 1);
-    if (group.size() < 2 || group.front() != '/' || group.find('/', 1) != std::string_view::npos) {
+    if (group.size() < 2 || group.front() != '/' || segment_end(group.substr(1)) != std::string_view::npos) {
       if (strict) throw std::invalid_argument{"path optional group must contain one complete segment"};
       return std::nullopt;
     }
+    if (strict &&
+        (group[1] != ':' || (close + 1 < pattern.size() && pattern[close + 1] != '/' && pattern[close + 1] != '{')))
+      throw std::invalid_argument{"optional group must contain a complete parameter segment"};
     result.append(group);
-    result.push_back(optional_marker);
+    result.push_back(strict ? '?' : optional_marker);
     i = close;
   }
   return result;
@@ -626,13 +613,14 @@ inline bool parse_bounded_decimal(std::string_view expression, std::size_t& mini
   }
 
   const auto parse_number = [](std::string_view value, std::size_t& result) {
-    if (value.empty()) return false;
+    if (value.empty() || (value.size() > 1 && value.front() == '0')) return false;
     result = 0;
     for (const char ch : value) {
       if (ch < '0' || ch > '9') return false;
       const auto digit = static_cast<std::size_t>(ch - '0');
-      if (result > (static_cast<std::size_t>(-1) - digit) / 10) return false;
       result = result * 10 + digit;
+      // RE2 accepts bounded repetitions up to 1000.
+      if (result > 1000) return false;
     }
     return true;
   };
@@ -657,7 +645,8 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
                                                         std::vector<std::string>& keys)
 {
   const bool strict = options.syntax == pattern_syntax::url_path;
-  if (strict && source.find("//") != std::string_view::npos) throw std::invalid_argument{"empty path segment"};
+  if (strict && source.size() > 1 && source.substr(source.size() - 2) == "//")
+    throw std::invalid_argument{"empty path segment"};
   if (!source.empty() && source.front() != '/') return std::nullopt;
   auto encoded = strict ? std::string{source} : percent_encode(source);
   const auto expanded = expand_optional_segments(encoded, strict);
@@ -684,13 +673,13 @@ inline std::optional<fast_pattern> compile_fast_pattern(std::string_view source,
       if (strict) throw std::invalid_argument{"too many path segments"};
       return std::nullopt;
     }
-    const auto slash = remaining.find('/');
+    const auto slash = segment_end(remaining);
     auto raw_segment = remaining.substr(0, slash);
     remaining = slash == std::string_view::npos ? std::string_view{} : remaining.substr(slash + 1);
     if (strict && raw_segment.empty()) throw std::invalid_argument{"path pattern contains an empty segment"};
 
     fast_segment segment;
-    if (!raw_segment.empty() && raw_segment.back() == '\x1f') {
+    if (!strict && !raw_segment.empty() && raw_segment.back() == '\x1f') {
       segment.optional = true;
       raw_segment.remove_suffix(1);
     } else if (raw_segment.size() > 1 && raw_segment.back() == '?' && raw_segment.front() == ':') {
