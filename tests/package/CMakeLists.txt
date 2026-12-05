@@ -19,6 +19,10 @@ cmake_minimum_required(VERSION 3.28)
 
 project(path_to_regex_package_test LANGUAGES CXX)
 
+# The consumer's module must not shadow the lookup shipped with the static library.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/FindRE2.cmake"
+  [[message(FATAL_ERROR "Consumer FindRE2 unexpectedly selected")]])
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_BINARY_DIR}")
 find_package(path_to_regex CONFIG REQUIRED)
 
 add_executable(path_to_regex_package_test main.cpp)

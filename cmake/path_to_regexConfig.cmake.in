@@ -18,10 +18,15 @@
 @PACKAGE_INIT@
 
 if(@PATH_TO_REGEX_PACKAGE_NEEDS_RE2@ AND NOT TARGET re2::re2)
-  include(CMakeFindDependencyMacro)
-  list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
-  find_dependency(RE2)
-  list(POP_BACK CMAKE_MODULE_PATH)
+  block(SCOPE_FOR VARIABLES)
+    list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
+    find_package(RE2 QUIET MODULE)
+  endblock()
+  if(NOT TARGET re2::re2)
+    set(path_to_regex_FOUND FALSE)
+    set(path_to_regex_NOT_FOUND_MESSAGE "The static path_to_regex library requires RE2")
+    return()
+  endif()
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/path_to_regexTargets.cmake")
