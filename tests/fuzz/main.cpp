@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <path_to_regex/path_to_regex.h>
 #include <stdexcept>
 
@@ -32,7 +33,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   path_to_regex::matcher::parameters params;
   try {
     const auto compiled = path_to_regex::match(input.substr(0, split), options);
-    (void)compiled.indexable_literal(0);
+    // Keep generated matching cases small enough for a bounded fuzz iteration.
+    if (compiled.source().size() <= 96 && path.source().size() <= 96) {
+      if (compiled.match(path, params)) {
+        if (!path.valid() || compiled.indexable_segment_count() > path.size()) std::abort();
+        for (std::size_t i = 0; i < compiled.indexable_segment_count(); ++i) {
+          const auto literal = compiled.indexable_literal(i);
+          if (literal && *literal != path.data()[i]) std::abort();
+        }
+      } else if (params.matched() || !params.empty()) {
+        std::abort();
+      }
+    }
   } catch (const std::invalid_argument&) {
   }
   static const auto patterns = [options] {
