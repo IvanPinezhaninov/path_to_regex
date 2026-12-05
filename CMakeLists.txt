@@ -33,7 +33,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   endif()
 endif()
 
-project(path_to_regex LANGUAGES CXX VERSION 1.0.0)
+project(path_to_regex LANGUAGES CXX VERSION 2.0.0)
 
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
